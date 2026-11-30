@@ -116,14 +116,17 @@ options(future.globals.maxSize = 8 * 1024^3)
 dirs <- make_out_dirs(opts$out_dir)
 
 # Defaults for 10x 3' PBMC. Override per sort_population with --thresholds.
+# mt_cut_floor / max_percent_hb tuned on the UCSD cohort (2026-11-30): a 5%
+# floor removed 48-432 cells/sample sitting at 5-10% mito (monocytes /
+# activated cells), and erythrocytes with 25-68% haemoglobin slipped through.
 default_thr <- list(
   min_counts = 500,
   min_features = 200,
   max_counts = NA,
   max_features = NA,
   max_percent_mt = 15,
-  mt_cut_floor = 5,
-  max_percent_hb = NA,
+  mt_cut_floor = 10,
+  max_percent_hb = 5,
   min_complexity = 0.8,
   nmads_counts = 5,
   nmads_mt = 3,

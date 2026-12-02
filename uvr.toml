@@ -6,11 +6,13 @@ r_version = ">=4.5.3"
 Seurat = "*"
 SeuratObject = "*"
 SoupX = "*"
+clustree = "*"
 dplyr = "*"
 ggplot2 = "*"
 ggtext = "*"
 gt = "*"
 gtsummary = "*"
+harmony = "*"
 jgd = "*"
 jsonlite = "*"
 languageserver = "*"
@@ -24,6 +26,12 @@ bioc = true
 
 [dependencies.decontX]
 bioc = true
+
+[dependencies.glmGamPoi]
+bioc = true
+
+[dependencies.presto]
+git = "immunogenomics/presto"
 
 [dependencies.scDblFinder]
 bioc = true

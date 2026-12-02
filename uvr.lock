@@ -143,11 +143,11 @@ requires = [
 
 [[package]]
 name = "DBI"
-version = "1.3.0"
+version = "1.4.0"
 source = "cran"
-raw_version = "1.3.0"
-url = "https://cran.r-project.org/src/contrib/DBI_1.3.0.tar.gz"
-checksum = "md5:ce5e3153cc7395a2aac452db1099d003"
+raw_version = "1.4.0"
+url = "https://cran.r-project.org/src/contrib/DBI_1.4.0.tar.gz"
+checksum = "md5:ef3752140770dafc063a8fbd35ee18f8"
 
 [[package]]
 name = "DelayedArray"
@@ -163,6 +163,23 @@ requires = [
     "S4Vectors",
     "IRanges",
     "S4Arrays",
+    "SparseArray",
+]
+
+[[package]]
+name = "DelayedMatrixStats"
+version = "1.32.0"
+source = "bioconductor"
+raw_version = "1.32.0"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/DelayedMatrixStats_1.32.0.tar.gz"
+checksum = "md5:b8e1a8f2eb6a62c6f61d7f5ae42a296a"
+requires = [
+    "MatrixGenerics",
+    "DelayedArray",
+    "sparseMatrixStats",
+    "Matrix",
+    "S4Vectors",
+    "IRanges",
     "SparseArray",
 ]
 
@@ -253,6 +270,25 @@ source = "cran"
 raw_version = "0.1.4"
 url = "https://cran.r-project.org/src/contrib/GlobalOptions_0.1.4.tar.gz"
 checksum = "md5:a384a77386d8847c4bdf72667bf32bed"
+
+[[package]]
+name = "HDF5Array"
+version = "1.38.0"
+source = "bioconductor"
+raw_version = "1.38.0"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/HDF5Array_1.38.0.tar.gz"
+checksum = "md5:c712de799df6ff39106a33db555e41fd"
+requires = [
+    "SparseArray",
+    "DelayedArray",
+    "h5mread",
+    "Matrix",
+    "BiocGenerics",
+    "S4Vectors",
+    "IRanges",
+    "S4Arrays",
+    "rhdf5",
+]
 
 [[package]]
 name = "IRanges"
@@ -466,6 +502,22 @@ source = "cran"
 raw_version = "2.4.0"
 url = "https://cran.r-project.org/src/contrib/RcppThread_2.4.0.tar.gz"
 checksum = "md5:ee06063b597cd88ad5d1034aba7efd90"
+
+[[package]]
+name = "Rhdf5lib"
+version = "1.32.0"
+source = "bioconductor"
+raw_version = "1.32.0"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/Rhdf5lib_1.32.0.tar.gz"
+checksum = "md5:3d99201552c1f32a3054e23f727daf28"
+
+[[package]]
+name = "RhpcBLASctl"
+version = "0.23.42"
+source = "cran"
+raw_version = "0.23-42"
+url = "https://cran.r-project.org/src/contrib/RhpcBLASctl_0.23-42.tar.gz"
+checksum = "md5:825ec304404cad180a6bfb5aef5204b7"
 
 [[package]]
 name = "Rhtslib"
@@ -1016,11 +1068,11 @@ requires = [
 
 [[package]]
 name = "cardx"
-version = "0.3.4"
+version = "0.3.5"
 source = "cran"
-raw_version = "0.3.4"
-url = "https://cran.r-project.org/src/contrib/cardx_0.3.4.tar.gz"
-checksum = "md5:ea53317978d7acd59f39280826e77c54"
+raw_version = "0.3.5"
+url = "https://cran.r-project.org/src/contrib/cardx_0.3.5.tar.gz"
+checksum = "md5:f279851133eee35fd455426b833383bb"
 requires = [
     "cards",
     "cli",
@@ -1161,6 +1213,25 @@ url = "https://cran.r-project.org/src/contrib/cluster_2.1.8.3.tar.gz"
 checksum = "md5:b6c742457ff06f5f3a20d883afdd19a7"
 
 [[package]]
+name = "clustree"
+version = "0.5.1"
+source = "cran"
+raw_version = "0.5.1"
+url = "https://cran.r-project.org/src/contrib/clustree_0.5.1.tar.gz"
+checksum = "md5:cb1ebbf96c2188e129b40b454a124da3"
+requires = [
+    "ggraph",
+    "checkmate",
+    "igraph",
+    "dplyr",
+    "ggplot2",
+    "viridis",
+    "rlang",
+    "tidygraph",
+    "ggrepel",
+]
+
+[[package]]
 name = "codetools"
 version = "0.2.20"
 source = "cran"
@@ -1202,11 +1273,11 @@ checksum = "md5:ac18da7841af62e8c457dd4872cce1ba"
 
 [[package]]
 name = "conflicted"
-version = "1.2.0"
+version = "1.2.1"
 source = "cran"
-raw_version = "1.2.0"
-url = "https://cran.r-project.org/src/contrib/conflicted_1.2.0.tar.gz"
-checksum = "md5:22c2c1253ab5868c846cb19a481cc2e9"
+raw_version = "1.2.1"
+url = "https://cran.r-project.org/src/contrib/conflicted_1.2.1.tar.gz"
+checksum = "md5:ed6e32f996c5b031fb68506c25d95986"
 requires = [
     "cli",
     "memoise",
@@ -1678,6 +1749,30 @@ requires = [
 ]
 
 [[package]]
+name = "ggforce"
+version = "0.6.0"
+source = "cran"
+raw_version = "0.6.0"
+url = "https://cran.r-project.org/src/contrib/ggforce_0.6.0.tar.gz"
+checksum = "md5:2d875db70e7d124ecc35eab64497d9bf"
+requires = [
+    "ggplot2",
+    "scales",
+    "MASS",
+    "tweenr",
+    "gtable",
+    "rlang",
+    "polyclip",
+    "tidyselect",
+    "withr",
+    "lifecycle",
+    "cli",
+    "vctrs",
+    "marquee",
+    "cpp11",
+]
+
+[[package]]
 name = "ggplot2"
 version = "4.0.4"
 source = "cran"
@@ -1694,6 +1789,33 @@ requires = [
     "scales",
     "vctrs",
     "withr",
+]
+
+[[package]]
+name = "ggraph"
+version = "2.2.2"
+source = "cran"
+raw_version = "2.2.2"
+url = "https://cran.r-project.org/src/contrib/ggraph_2.2.2.tar.gz"
+checksum = "md5:3e28dbb4cecc49ccfa1dd8de12e3af11"
+requires = [
+    "ggplot2",
+    "dplyr",
+    "ggforce",
+    "igraph",
+    "scales",
+    "MASS",
+    "ggrepel",
+    "viridis",
+    "rlang",
+    "tidygraph",
+    "graphlayouts",
+    "withr",
+    "cli",
+    "vctrs",
+    "lifecycle",
+    "memoise",
+    "cpp11",
 ]
 
 [[package]]
@@ -1753,6 +1875,35 @@ requires = [
     "gridtext",
     "rlang",
     "scales",
+]
+
+[[package]]
+name = "glmGamPoi"
+version = "1.22.0"
+source = "bioconductor"
+raw_version = "1.22.0"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/glmGamPoi_1.22.0.tar.gz"
+checksum = "md5:18e48614cc222291ead18ac8c4679035"
+requires = [
+    "Rcpp",
+    "beachmat",
+    "DelayedMatrixStats",
+    "matrixStats",
+    "MatrixGenerics",
+    "SparseArray",
+    "S4Vectors",
+    "DelayedArray",
+    "HDF5Array",
+    "Matrix",
+    "SummarizedExperiment",
+    "SingleCellExperiment",
+    "BiocGenerics",
+    "rlang",
+    "vctrs",
+    "Rcpp",
+    "RcppArmadillo",
+    "beachmat",
+    "assorthead",
 ]
 
 [[package]]
@@ -1819,6 +1970,19 @@ requires = [
     "tibble",
     "vctrs",
     "withr",
+]
+
+[[package]]
+name = "graphlayouts"
+version = "1.3.0"
+source = "cran"
+raw_version = "1.3.0"
+url = "https://cran.r-project.org/src/contrib/graphlayouts_1.3.0.tar.gz"
+checksum = "md5:78dea3824826603c892e85f57e251911"
+requires = [
+    "igraph",
+    "Rcpp",
+    "Rcpp",
 ]
 
 [[package]]
@@ -1895,11 +2059,11 @@ requires = [
 
 [[package]]
 name = "gtsummary"
-version = "2.6.1"
+version = "2.7.0"
 source = "cran"
-raw_version = "2.6.1"
-url = "https://cran.r-project.org/src/contrib/gtsummary_2.6.1.tar.gz"
-checksum = "md5:5c2234b3f554a369d9b2a600be9b6ff6"
+raw_version = "2.7.0"
+url = "https://cran.r-project.org/src/contrib/gtsummary_2.7.0.tar.gz"
+checksum = "md5:955772be8db738172e46623c2e54dadc"
 requires = [
     "cards",
     "cardx",
@@ -1911,6 +2075,47 @@ requires = [
     "rlang",
     "tidyr",
     "vctrs",
+]
+
+[[package]]
+name = "h5mread"
+version = "1.2.1"
+source = "bioconductor"
+raw_version = "1.2.1"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/h5mread_1.2.1.tar.gz"
+checksum = "md5:86720227abade6529006673b161ab486"
+requires = [
+    "rhdf5",
+    "BiocGenerics",
+    "SparseArray",
+    "rhdf5filters",
+    "S4Vectors",
+    "IRanges",
+    "S4Arrays",
+    "Rhdf5lib",
+    "S4Vectors",
+]
+
+[[package]]
+name = "harmony"
+version = "2.0.5"
+source = "cran"
+raw_version = "2.0.5"
+url = "https://cran.r-project.org/src/contrib/harmony_2.0.5.tar.gz"
+checksum = "md5:b1de5ce96b568e95bf5d8258a28fda3b"
+requires = [
+    "Rcpp",
+    "dplyr",
+    "cowplot",
+    "ggplot2",
+    "Matrix",
+    "tibble",
+    "rlang",
+    "RhpcBLASctl",
+    "cli",
+    "Rcpp",
+    "RcppArmadillo",
+    "RcppProgress",
 ]
 
 [[package]]
@@ -2276,6 +2481,27 @@ requires = [
 ]
 
 [[package]]
+name = "marquee"
+version = "1.4.0"
+source = "cran"
+raw_version = "1.4.0"
+url = "https://cran.r-project.org/src/contrib/marquee_1.4.0.tar.gz"
+checksum = "md5:3c87e45ca0e0bd44987bdfa9bc63b2d4"
+requires = [
+    "cli",
+    "glue",
+    "jpeg",
+    "lifecycle",
+    "png",
+    "rlang",
+    "S7",
+    "systemfonts",
+    "textshaping",
+    "vctrs",
+    "cpp11",
+]
+
+[[package]]
 name = "matrixStats"
 version = "1.5.0"
 source = "cran"
@@ -2352,11 +2578,11 @@ requires = ["askpass"]
 
 [[package]]
 name = "optparse"
-version = "1.8.2"
+version = "1.9.1"
 source = "cran"
-raw_version = "1.8.2"
-url = "https://cran.r-project.org/src/contrib/optparse_1.8.2.tar.gz"
-checksum = "md5:b22bd49a9cfb0a880695359ad94c7f43"
+raw_version = "1.9.1"
+url = "https://cran.r-project.org/src/contrib/optparse_1.9.1.tar.gz"
+checksum = "md5:378def0d44f0f2a84f1c2923216e24ed"
 
 [[package]]
 name = "otel"
@@ -2509,12 +2735,20 @@ url = "https://cran.r-project.org/src/contrib/png_0.1-9.tar.gz"
 checksum = "md5:1410f91d9ac052c15c6eea3bc1c89672"
 
 [[package]]
-name = "posterior"
-version = "1.8.0"
+name = "polyclip"
+version = "1.10.7"
 source = "cran"
-raw_version = "1.8.0"
-url = "https://cran.r-project.org/src/contrib/posterior_1.8.0.tar.gz"
-checksum = "md5:f73464f53085dce71cafbc3ba73c823a"
+raw_version = "1.10-7"
+url = "https://cran.r-project.org/src/contrib/polyclip_1.10-7.tar.gz"
+checksum = "md5:1925777475f45c333affbd495d1cd32c"
+
+[[package]]
+name = "posterior"
+version = "1.8.1"
+source = "cran"
+raw_version = "1.8.1"
+url = "https://cran.r-project.org/src/contrib/posterior_1.8.1.tar.gz"
+checksum = "md5:18d56f31cc6520707fcdaffa81c9ddf9"
 requires = [
     "abind",
     "checkmate",
@@ -2525,6 +2759,23 @@ requires = [
     "pillar",
     "distributional",
     "matrixStats",
+]
+
+[[package]]
+name = "presto"
+version = "1.1.0"
+source = "github"
+url = "https://api.github.com/repos/immunogenomics/presto/tarball/b5df6ee6097eb62522f2e557aa93ac21bab2d05f"
+checksum = "git:b5df6ee6097eb62522f2e557aa93ac21bab2d05f"
+requires = [
+    "Rcpp",
+    "data.table",
+    "dplyr",
+    "tidyr",
+    "purrr",
+    "tibble",
+    "Matrix",
+    "rlang",
 ]
 
 [[package]]
@@ -2754,6 +3005,28 @@ requires = [
 ]
 
 [[package]]
+name = "rhdf5"
+version = "2.54.1"
+source = "bioconductor"
+raw_version = "2.54.1"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/rhdf5_2.54.1.tar.gz"
+checksum = "md5:8119f8297280f843c28d84afbeacd5d9"
+requires = [
+    "Rhdf5lib",
+    "rhdf5filters",
+    "Rhdf5lib",
+]
+
+[[package]]
+name = "rhdf5filters"
+version = "1.22.0"
+source = "bioconductor"
+raw_version = "1.22.0"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/rhdf5filters_1.22.0.tar.gz"
+checksum = "md5:6ad81aa9580ffdc3e26301793abc8507"
+requires = ["Rhdf5lib"]
+
+[[package]]
 name = "rjson"
 version = "0.2.23"
 source = "cran"
@@ -2791,11 +3064,11 @@ requires = [
 
 [[package]]
 name = "roxygen2"
-version = "8.1.1"
+version = "8.1.2"
 source = "cran"
-raw_version = "8.1.1"
-url = "https://cran.r-project.org/src/contrib/roxygen2_8.1.1.tar.gz"
-checksum = "md5:9c8666c36cdff91561fa7176dae67c98"
+raw_version = "8.1.2"
+url = "https://cran.r-project.org/src/contrib/roxygen2_8.1.2.tar.gz"
+checksum = "md5:ce146c075b39f718226cf313faa23c1a"
 requires = [
     "brew",
     "cli",
@@ -3118,11 +3391,11 @@ requires = [
 
 [[package]]
 name = "selectr"
-version = "0.8.0"
+version = "0.8.1"
 source = "cran"
-raw_version = "0.8-0"
-url = "https://cran.r-project.org/src/contrib/selectr_0.8-0.tar.gz"
-checksum = "md5:06a8ec7b306aec30a99f3654c60d5f59"
+raw_version = "0.8-1"
+url = "https://cran.r-project.org/src/contrib/selectr_0.8-1.tar.gz"
+checksum = "md5:d4e524d1e049044512f1c0d7a08c78b0"
 
 [[package]]
 name = "shape"
@@ -3171,6 +3444,21 @@ checksum = "md5:508ecd7d53a3d466b7ee92078ab419ba"
 requires = [
     "dotCall64",
     "Rcpp",
+    "Rcpp",
+]
+
+[[package]]
+name = "sparseMatrixStats"
+version = "1.22.0"
+source = "bioconductor"
+raw_version = "1.22.0"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/sparseMatrixStats_1.22.0.tar.gz"
+checksum = "md5:0911afd4b58595f5b43aa39120a702e0"
+requires = [
+    "MatrixGenerics",
+    "Rcpp",
+    "Matrix",
+    "matrixStats",
     "Rcpp",
 ]
 
@@ -3279,6 +3567,27 @@ requires = [
 ]
 
 [[package]]
+name = "tidygraph"
+version = "1.3.1"
+source = "cran"
+raw_version = "1.3.1"
+url = "https://cran.r-project.org/src/contrib/tidygraph_1.3.1.tar.gz"
+checksum = "md5:e1995b3e38c2acdaa96376ad13f33d04"
+requires = [
+    "cli",
+    "dplyr",
+    "igraph",
+    "lifecycle",
+    "magrittr",
+    "pillar",
+    "R6",
+    "rlang",
+    "tibble",
+    "tidyr",
+    "cpp11",
+]
+
+[[package]]
 name = "tidyr"
 version = "1.3.2"
 source = "cran"
@@ -3373,6 +3682,21 @@ raw_version = "0.62"
 url = "https://cran.r-project.org/src/contrib/tinytex_0.62.tar.gz"
 checksum = "md5:192393cbbb5f719b95177604840506cf"
 requires = ["xfun"]
+
+[[package]]
+name = "tweenr"
+version = "2.0.3"
+source = "cran"
+raw_version = "2.0.3"
+url = "https://cran.r-project.org/src/contrib/tweenr_2.0.3.tar.gz"
+checksum = "md5:eb40435b47811466581a5b4365456e11"
+requires = [
+    "farver",
+    "magrittr",
+    "rlang",
+    "vctrs",
+    "cpp11",
+]
 
 [[package]]
 name = "tzdb"
@@ -3497,11 +3821,11 @@ checksum = "md5:121bf3699aadb9d1b47d648964b934f8"
 
 [[package]]
 name = "xfun"
-version = "0.62.0"
+version = "0.63.0"
 source = "cran"
-raw_version = "0.62"
-url = "https://cran.r-project.org/src/contrib/xfun_0.62.tar.gz"
-checksum = "md5:93bc01d797fcdf1e4014998e4c248bd7"
+raw_version = "0.63"
+url = "https://cran.r-project.org/src/contrib/xfun_0.63.tar.gz"
+checksum = "md5:7cd98bde947d959ebede747698411d85"
 
 [[package]]
 name = "xgboost"

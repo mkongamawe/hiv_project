@@ -24,6 +24,15 @@ tidyverse = "*"
 [dependencies.SingleCellExperiment]
 bioc = true
 
+[dependencies.SingleR]
+bioc = true
+
+[dependencies.UCell]
+bioc = true
+
+[dependencies.celldex]
+bioc = true
+
 [dependencies.decontX]
 bioc = true
 

@@ -1,0 +1,337 @@
+# scRNA-seq Downstream Analysis (R / Seurat)
+
+These scripts take the Cell Ranger count matrices produced by the [Nextflow pipeline](../nextflow/README.md) and carry them through quality control, clustering and cell type annotation. Pseudobulk differential expression (DESeq2) and regulon inference (SCENIC) come next and are not written yet.
+
+Every script is a command-line program: it takes its inputs and settings as `--options`, writes tables, figures and a Seurat object, and prints timestamped progress messages. Nothing is hard-coded to one cohort, so the same scripts run the UCSD 3′ cohort, the Flex PBMC test data and, later, your own sorted Flex samples.
+
+The exact commands used for each cohort are kept in [`../bash/r_analysis_commands.sh`](../bash/r_analysis_commands.sh). **Update that file whenever you run something new**, so the commands and this README remain a record of what was done.
+
+## Pipeline overview
+
+```mermaid
+flowchart TD
+    NF[("Nextflow output<br/>Cell Ranger matrices")]
+
+    subgraph S1 ["1. QC and filtering (one script per chemistry)"]
+        Q3["data_cleaning_3prime.r<br/>cellranger count (3′ / 5′)<br/>SoupX ambient correction"]
+        QF["data_cleaning_flex.r<br/>cellranger multi (Flex)<br/>decontX, ADT assay"]
+    end
+
+    QC[("&lt;cohort&gt;_qc.rds")]
+
+    S2["2. clustering.r<br/>SCTransform v2 → PCA → Harmony<br/>→ clusters, UMAP / t-SNE, markers"]
+    CL[("&lt;cohort&gt;_clustered.rds")]
+
+    S3["3. hierarchical_annotation.r<br/>L1 lineage: marker sets + SingleR (Monaco)<br/>L2 subtype: re-cluster within lineage"]
+    AN[("&lt;cohort&gt;_annotated.rds")]
+
+    S4["4. Pseudobulk DESeq2<br/>(to do)"]
+    S5["5. SCENIC regulons<br/>(to do)"]
+
+    NF -->|count mode| Q3
+    NF -->|multi mode| QF
+    Q3 --> QC
+    QF --> QC
+    QC --> S2 --> CL --> S3 --> AN
+    AN --> S4
+    AN --> S5
+```
+
+| Step | Script | Input | Main output |
+| --- | --- | --- | --- |
+| 1a | [`data_cleaning_3prime.r`](data_cleaning_3prime.r) | `cellranger/<sample>/outs/` | `objects/<cohort>_qc.rds` |
+| 1b | [`data_cleaning_flex.r`](data_cleaning_flex.r) | `cellranger_multi/<pool>/outs/per_sample_outs/` | `objects/<cohort>_qc.rds` |
+| 2 | [`clustering.r`](clustering.r) | `<cohort>_qc.rds` | `objects/<cohort>_clustered.rds` |
+| 3 | [`hierarchical_annotation.r`](hierarchical_annotation.r) | `<cohort>_clustered.rds` | `objects/<cohort>_annotated.rds` |
+| – | [`qc_utils.r`](qc_utils.r) | – | Shared functions, sourced by all of the above |
+
+Other files: `time_to_cd4_recovery.r` is a separate clinical figure script and is not part of this pipeline. `data_cleaning.r` is the original stub and has been replaced by the two 1a/1b scripts; it can be deleted.
+
+Each cohort is analysed **separately**. The UCSD (3′) and Flex PBMC test cohorts are different studies and are not integrated with each other. Cross-sample integration within a study is handled by Harmony in step 2.
+
+## Setup
+
+### R environment
+
+R packages are managed with uvr (`uvr.toml` + `uvr.lock` at the project root), not renv and not conda. Conda supplies only R itself, the compilers and the system libraries that R packages compile against.
+
+On the HPC, the conda environment `r_env` is deliberately lean. Create it once:
+
+```bash
+mamba create -n r_env -c conda-forge -y \
+  r-base=4.5.3 compilers make cmake pkg-config pandoc rust \
+  zlib bzip2 xz liblzma-devel libcurl openssl libxml2 libxml2-devel \
+  glpk gmp gsl libuv icu \
+  libpng libjpeg-turbo libtiff libwebp freetype fontconfig \
+  harfbuzz libharfbuzz-devel fribidi cairo \
+  xorg-xorgproto xorg-libx11 xorg-libxext xorg-libxrender xorg-libxt
+```
+
+Do **not** install `r-*` packages into this environment. If uvr and conda both provide a package, versions drift apart and compiled packages crash.
+
+### Installing the R packages
+
+All packages are built from source with conda's compilers, so they match conda's R. The commands are in `r_analysis_commands.sh` (`setup` step). In short:
+
+```bash
+conda activate r_env
+# Makevars pointing R at conda's compilers and headers (written by the setup step)
+export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig:$CONDA_PREFIX/share/pkgconfig"
+export DOWNLOAD_STATIC_LIBV8=1
+R_MAKEVARS_USER=~/uvr-conda.Makevars UVR_NO_BINARY=1 uvr sync
+```
+
+Run it on a compute node (`srun ... --pty bash`); the first full build takes 30–60 minutes. Later syncs only build what changed.
+
+To add a package: `uvr add <pkg>` (CRAN), `uvr add --bioc <pkg>` (Bioconductor) or `uvr add user/repo` (GitHub). Then commit `uvr.toml` and `uvr.lock`, and run `uvr sync` on every machine.
+
+### Running a script
+
+Always run from the **project root** through uvr, so the project library is used:
+
+```bash
+uvr run src/masters_project/r/<script>.r -- --option value ...
+uvr run src/masters_project/r/<script>.r -- --help     # every option with its default
+```
+
+For an interactive R console in the project environment, use the arf launcher at the project root: `./.r-uv-arf`.
+
+## Sample metadata conventions
+
+Every Seurat object these scripts write carries the same metadata columns. This lets every later step work the same way on any cohort:
+
+| Column | Meaning | Default if not supplied |
+| --- | --- | --- |
+| `sample_id` | One Cell Ranger sample (3′: BioSample; Flex: probe-barcoded sample) | required |
+| `donor_id` | Person the cells came from | `sample_id` |
+| `condition` | Biological group for DE (e.g. viral load stratum) | `NA` |
+| `sort_population` | `B`, `T`, `Mono`, `Other` or `unsorted` | `unsorted` |
+| `pool_id` | GEM well / Flex pool | `sample_id` |
+| `batch` | Technical batch | `pool_id` |
+| `chemistry` | `10x_3prime` or `10x_flex` | set by the script |
+| `cohort` | Cohort name (`--cohort`) | set by the script |
+
+Use `--condition_col`, `--donor_col` and `--sort_col` to copy your own column names into these, e.g. `--condition_col ViralLoad`. Any other metadata columns are carried along unchanged.
+
+## Step 1: QC and filtering
+
+There are two scripts because 3′ and Flex data behave differently (see the table below). Both share the same logic from `qc_utils.r` and produce the same kind of object.
+
+### What happens to each sample
+
+1. **Read** the Cell Ranger filtered matrix. Cell barcodes become `<sample_id>_<barcode>`, so they stay unique after merging.
+2. **Ambient RNA correction.** This removes the "soup" of free RNA that leaks into every droplet.
+3. **QC metrics**: UMIs (`nCount_RNA`), genes (`nFeature_RNA`), % mitochondrial, % ribosomal, % haemoglobin, and complexity (`log10(genes)/log10(UMIs)`).
+4. **Hard minimums.** Barcodes below `min_counts` / `min_features` are removed before doublet calling, because they are empty droplets or debris.
+5. **Doublets** with scDblFinder, per sample, on the uncorrected counts.
+6. **Adaptive outlier flags.** Cut-offs are computed per sample from the median ± a number of MADs (median absolute deviations), then capped by hard limits. This adapts to each sample's depth and to each sorted population.
+7. **Remove** flagged cells and doublets. Every cell's fate and the reason are logged.
+
+### 3′ vs Flex
+
+| | `data_cleaning_3prime.r` | `data_cleaning_flex.r` |
+| --- | --- | --- |
+| Cell Ranger mode | `count` | `multi` |
+| Ambient correction | SoupX (needs the raw matrix), falls back to decontX if SoupX cannot estimate contamination | decontX (Flex has no per-sample raw matrix; ambient RNA is low in fixed cells) |
+| Mitochondrial genes | Always measured | Probe set may lack MT genes. If fewer than `--min_mt_genes` (5) are present, % mito is reported but not filtered |
+| Antibodies | – | TotalSeq-C counts kept as an `ADT` assay |
+| Sample metadata | `--samplesheet`, or `--sra_table` (runs collapsed to BioSample) | `--metadata`: `multi_samples.csv` from the pipeline, plus extra columns |
+
+### Thresholds
+
+The defaults live at the top of each script (`default_thr`). They can be overridden per sorted population with a `--thresholds` CSV, which is useful when monocytes and lymphocytes are sorted into separate samples:
+
+```csv
+sort_population,min_counts,max_percent_mt
+default,,20
+Mono,800,25
+```
+
+Blank cells inherit the default. Columns: `min_counts`, `min_features`, `max_counts`, `max_features`, `max_percent_mt`, `mt_cut_floor`, `max_percent_hb`, `min_complexity`, `nmads_counts`, `nmads_mt`, `min_adt_counts`.
+
+How the mito cut-off is chosen: `min(max_percent_mt, max(mt_cut_floor, median + nmads_mt × MAD))`. It follows the sample's own distribution, but is never below the floor or above the cap.
+
+| Setting | 3′ default | Flex default | Why |
+| --- | --- | --- | --- |
+| `min_counts` / `min_features` | 500 / 200 | 500 / 200 | Removes empty droplets and debris |
+| `nmads_counts` | 5 | 5 | Lenient on UMIs/genes; doublets are handled by scDblFinder |
+| `max_percent_mt` | 15 | 15 | Hard cap for damaged cells |
+| `mt_cut_floor` | **10** | 5 | 3′: raised from 5 after the UCSD run (see Decisions). Flex: median mito is ~0.5%, so 5% is already ~10× the median |
+| `max_percent_hb` | **5** | off | 3′: red blood cells with 25–68% haemoglobin were getting through |
+| `min_complexity` | 0.8 | 0.8 | Low-complexity barcodes are usually low quality |
+
+### Outputs (`<out_dir>/`)
+
+| File | Use it to |
+| --- | --- |
+| `objects/<cohort>_qc.rds` | Input for step 2. RNA = ambient-corrected counts; `RNA_uncorrected` = original counts (for pseudobulk); `ADT` for Flex |
+| `tables/qc/<cohort>_qc_retention.csv` | **Check first.** Cells per sample at each stage, doublets, % retained, medians |
+| `tables/qc/<cohort>_qc_cutoffs.csv` | The cut-offs actually applied per sample |
+| `tables/qc/<cohort>_cell_qc_log.csv.gz` | Every cell, its metrics and why it was removed (`qc_reason`) |
+| `tables/qc/<cohort>_samples.csv` | The sample table the script used |
+| `figures/qc/<cohort>_qc_violins.png` | Retained vs removed cells per metric and sample |
+| `figures/qc/*_counts_vs_genes.png`, `*_doublet_scores.png`, `*_cell_fate.png`, `*_ambient_contamination.png` | Supporting QC plots |
+| `figures/qc/*_rna_vs_adt.png` | Flex only |
+
+**What to check:** retention is usually 75–95% for PBMC. If a cut-off removes many cells that look normal on the violins, count how many sit just above it:
+
+```r
+log <- readr::read_csv("tables/qc/<cohort>_cell_qc_log.csv.gz")
+log |> dplyr::filter(qc_reason == "high_mt") |>
+  dplyr::mutate(band = cut(percent_mt, c(0, 10, 15, 100))) |>
+  dplyr::count(sample_id, band)
+```
+
+## Step 2: Clustering
+
+[`clustering.r`](clustering.r) takes the QC'd object of one cohort and does the following:
+
+1. **SCTransform v2 per batch.** RNA layers are split by `--batch_col`, so each sample's depth is modelled separately. glmGamPoi is used automatically for speed.
+2. **Variable features**, minus ribosomal, mitochondrial and haemoglobin genes, so they do not drive the PCs.
+3. **PCA**, plus an elbow plot to choose `--npcs` (default 30).
+4. **Harmony** on `--batch_col` (default `sample_id`). Harmony changes only the low-dimensional embedding used for UMAP and clustering. Counts are untouched, so the pseudobulk DE in step 4 is not affected by the correction.
+5. **Clustering** (Louvain) at several resolutions, plus a clustree plot to see how clusters split as resolution rises.
+6. **UMAP and t-SNE** on Harmony, plus an uncorrected UMAP for comparison.
+7. **Markers** per cluster at `--resolution` (default 0.6). This is a Wilcoxon test, sped up by presto.
+
+### Choosing the batch column: important for sorted data
+
+Harmony removes whatever differs between batches. If every batch contains only one sorted population (for example, each Flex sample is only T cells or only monocytes), Harmony would treat **cell type** as the batch effect and merge the populations. The script detects this and stops. For sorted designs use a batch that spans populations:
+
+- `--batch_col pool_id`: multiplexed Flex, where each pool holds several populations
+- `--batch_col donor_id`: if the donor effect is stronger than the pool effect
+
+For unsorted PBMC (UCSD, the Flex PBMC test), `sample_id` is right.
+
+### Outputs
+
+| File | Use it to |
+| --- | --- |
+| `objects/<cohort>_clustered.rds` | Input for step 3. Cluster columns are `SCT_snn_res.<r>`; settings are stored in `obj@misc$clustering` |
+| `figures/clustering/<cohort>_umap_harmony_before_after.png` | **Check first.** After Harmony, batches should mix within each cell type |
+| `figures/clustering/<cohort>_clustree.png`, `tables/clustering/*_clusters_per_resolution.csv` | Choose the resolution |
+| `figures/clustering/<cohort>_canonical_markers_dotplot.png` | First look at cell identities (T, NK, B, plasma, monocytes, DC, platelets, proliferating) |
+| `tables/clustering/<cohort>_cluster_summary.csv` | Per cluster: size, number of batches, `max_batch_pct`, median UMIs, mito, doublet score |
+| `tables/clustering/<cohort>_markers_all.csv`, `*_markers_top10.csv` | Marker genes per cluster |
+| `figures/clustering/*_umap_overview.png`, `*_umap_by_condition.png`, `*_tsne_clusters.png`, `*_qc_by_cluster.png`, `*_cluster_composition.png`, `*_elbow.png` | Supporting plots |
+
+**What to check in `cluster_summary.csv`:**
+
+- `max_batch_pct` > ~70%: the cluster is mostly one sample. That is either a batch artefact or real biology found in one donor (for example, UCSD plasmablasts come mostly from SAMN16100346).
+- Low `median_features` combined with markers that are mostly unnamed lncRNAs (`ENSG…`): a low-quality cluster. Remove it in step 3 with `--remove_clusters`.
+- High `median_doublet_score`: possible doublets. Proliferating cells naturally score higher, so check their markers first.
+
+## Step 3: Hierarchical annotation
+
+[`hierarchical_annotation.r`](hierarchical_annotation.r) labels cells at two levels. It uses independent lines of evidence, so that where they disagree it points you to what needs a human look.
+
+### Evidence
+
+| Method | Source | Notes |
+| --- | --- | --- |
+| Marker-set scores (UCell) | Published markers: lineage markers from Hao et al. 2021 (*Cell* 184:3573, Azimuth PBMC); subtype and state markers (naive, Treg, MAIT, γδ T, cytotoxic, CD56bright NK, naive/memory/atypical B, classical/non-classical monocytes, proliferating, interferon-stimulated genes) | Defined at the top of the script (`l1_sets`, `l2_sets`); edit them there |
+| SingleR | Monaco et al. 2019 (*Cell Rep* 26:1627): bulk RNA-seq of 29 FACS-sorted immune populations from human PBMC, via `celldex::MonacoImmuneData()` | Downloaded once and cached as `objects/monaco_immune_reference.rds` (`--monaco_rds` to reuse a copy) |
+| Label transfer (optional) | Any annotated Seurat reference via `--ref_rds` and `--ref_label_col`, e.g. the Hao 2021 multimodal PBMC atlas | Off unless you provide a reference |
+
+### How labels are assigned
+
+- **Level 1 (`celltype_l1`, lineage):** each cluster gets the majority vote of the methods. Platelets and erythrocytes come from marker scores, because Monaco has no reference for them. Clusters where the methods disagree are marked `REVIEW` in `cluster_l1_evidence.csv`.
+- **Level 2 (`celltype_l2`, subtype):** each lineage is re-clustered on the Harmony embedding (`--sub_resolution`, default 0.8). Each sub-cluster is named by its SingleR fine-label majority, with these adjustments:
+  - Monaco's Th1/Th2/Th17 labels come from sorted bulk samples and cannot be told apart in single-cell data, so they become **"Memory CD4 T"**.
+  - Monaco's "Exhausted B cells" become **"Atypical B (FCRL5+)"**, the term used in HIV literature, also called age-associated or tissue-like memory B cells.
+  - Sub-clusters with a high proliferation score get **"(proliferating)"** appended.
+- **L1 is refined from L2.** A small population (pDC, cDC, γδ T) can be outvoted inside a larger cluster at level 1 but separate cleanly at level 2. If a sub-cluster's SingleR majority (≥ 50%) belongs to another lineage, it is moved there. The log lists every move.
+- **`isg_high`** flags cells in the top 5% of the interferon-stimulated gene score. It's a cell state found in many cell types, and relevant to viremia.
+- **Removal:** clusters listed in `--remove_clusters` are dropped before annotation. Labels listed in `--drop_labels` (default `Platelet,Erythrocyte`) are dropped from the saved object.
+
+### Outputs
+
+| File | Use it to |
+| --- | --- |
+| `objects/<cohort>_annotated.rds` | Input for DE and SCENIC. Columns: `celltype_l1`, `celltype_l2`, `isg_high`, `singler_fine`, `singler_l1`, `subcluster`, the marker scores (`L1_*_UCell`, `L2_*_UCell`), and `ref_label` if used |
+| `tables/annotation/<cohort>_cluster_l1_evidence.csv` | **Check first.** Each method's call per cluster; `REVIEW` rows need a decision |
+| `tables/annotation/<cohort>_subcluster_l2_evidence.csv` | Subtype calls, SingleR agreement (`singler_top_frac`) and moves between lineages |
+| `tables/annotation/<cohort>_l1_vs_singler_per_cell.csv` | Per-cell agreement with SingleR |
+| `tables/annotation/<cohort>_celltype_proportions.csv` | Cells and % per sample at L1 and L2, with condition, for composition analysis |
+| `figures/annotation/<cohort>_umap_celltypes.png` | L1 and L2 on the UMAP |
+| `figures/annotation/<cohort>_marker_set_heatmap.png` | Published marker-set scores per cluster |
+| `figures/annotation/<cohort>_proportions_l2_by_condition.png` | Subtype proportions per sample by condition |
+| `figures/annotation/*_umap_singler.png`, `*_umap_isg_score.png`, `*_dotplot_l1.png` | Supporting plots |
+
+**What to check:** every `REVIEW` row; L2 labels with low `singler_top_frac` (< 0.4 means the reference match is weak, so confirm with markers); and any lineage moves that look surprising.
+
+## Steps to come
+
+- **4. Pseudobulk DESeq2:** sum counts per sample × `celltype_l2` (from `RNA_uncorrected` in `_qc.rds`, or the corrected counts; compare both), then DESeq2 with `~ condition` (plus donor or batch where the design allows).
+- **5. SCENIC:** regulon inference per cell type, probably with pySCENIC.
+
+## Running on the HPC
+
+Run scripts as SLURM jobs, not on the login node. Steps 1 and 2 are memory-hungry (SoupX, scDblFinder, SCTransform). Template:
+
+```bash
+sbatch -p highmem -c 8 --mem 64G -t 08:00:00 -J ucsd_qc \
+  -o logs/%x_%j.out -e logs/%x_%j.err \
+  --wrap "cd ~/projects/hiv_project && bash src/masters_project/bash/r_analysis_commands.sh ucsd qc"
+```
+
+The timestamped progress messages go to the `.err` file, because R's `message()` writes to stderr.
+
+Copying results to a laptop: create the archive from the parent folder so the paths don't start with `tmp/`:
+
+```bash
+tar -czf clustering_ucsd.tar.gz -C /path/to/seurat figures/clustering tables/clustering
+```
+
+## Decisions log
+
+A record of analysis decisions and why they were made. Add to it as you go.
+
+| Date | Cohort | Decision | Reason |
+| --- | --- | --- | --- |
+| 2026-11-30 | UCSD | 3′ `mt_cut_floor` raised from 5 to 10 | A 5% floor removed 48–432 cells per sample sitting at 5–10% mito, likely monocytes and activated cells |
+| 2026-11-30 | UCSD | 3′ `max_percent_hb` set to 5 | Erythrocytes with 25–68% haemoglobin passed QC |
+| 2026-12-02 | Flex PBMC | Flex mito floor kept at 5% | Median mito is ~0.5% in fixed cells, so 5% is already ~10× the median; 91–92% of cells retained |
+| 2026-12-02 | All | No integration across cohorts | UCSD (3′) and Flex PBMC are separate studies, analysed in parallel. Cross-sample integration is planned only for the Flex v1 data (GSE306664) |
+| 2026-12-02 | UCSD | Clustering: SCTransform v2, Harmony on `sample_id`, 30 PCs, resolution 0.6 (22 clusters) | Before Harmony, samples formed their own islands; after, all clusters contain 6–7 samples |
+| 2026-12-02 | UCSD | Remove cluster 18 (`--remove_clusters 18`); platelets (cluster 20) dropped by label | Cluster 18: markers mostly unnamed lncRNAs, low UMIs, highest mito. Cluster 20: platelets, not PBMC |
+| 2026-12-02 | UCSD | DE contrast will be high vs low viral load (3 vs 3) | Only one control sample (SAMN16100341); a group of one cannot estimate donor variation |
+
+UCSD points to remember for DE:
+
+- Ambient contamination is higher in high-VL samples (5.7–6.1% vs 2.1–2.7%), so compare corrected and uncorrected pseudobulk counts.
+- SAMN16100346 has the lowest depth and is the source of most plasmablasts (clusters 15/16).
+- Cluster 5 (low UMIs, enriched in SAMN16100346) needs checking at annotation.
+
+## Troubleshooting
+
+| Problem | Cause | Fix |
+| --- | --- | --- |
+| `fatal error: zlib.h` / `ft2build.h` / `X11/X.h: No such file` during `uvr sync` | A system library's headers are missing from `r_env` | Install the matching conda-forge package (`zlib`, `freetype`, `xorg-xorgproto`, …) and make sure the Makevars `CPPFLAGS` includes `$CONDA_PREFIX/include/freetype2` etc. |
+| `_XVector_stubs.c: No such file` | A prebuilt binary that doesn't match conda's R | Rebuild from source: `UVR_NO_BINARY=1 uvr sync` after `rm -rf .uvr/library` |
+| `clang++: error: unsupported option '-fopenmp'` (Mac) | `~/.R/Makevars` forces Apple clang | Build with `R_MAKEVARS_USER` pointing at a Makevars that uses conda's clang |
+| Segfault loading S4Vectors (Mac) | uvr binaries link to the broken CRAN R framework | Same as above: build from source with conda's compilers |
+| `unable to find an inherited method for function 'first'` | Attaching Bioconductor packages masks dplyr verbs | Call those packages with `pkg::fun()` instead of `library(pkg)` (done in `hierarchical_annotation.r`) |
+| arf opens the wrong R version | arf ignores `R_HOME` and prefers rig's default | `.r-uv-arf` passes `--r-home` explicitly |
+| arf: `R library not found at: dlopen failed` | The static-pie arf binary cannot load `libR.so` | Use a glibc arf build (built with cargo from a conda `rust` env) |
+| `Each 'sample_id' contains a single sort_population` | Sorted design with Harmony on samples | Rerun with `--batch_col pool_id` or `donor_id` |
+| Extracted tarball lands in `./tmp/...` | The archive stored relative `tmp/` paths | Extract with `--strip-components=1`, or create the archive with `tar -C` |
+
+## File layout
+
+```text
+src/masters_project/r/
+├── README.md                    this file
+├── qc_utils.r                   shared QC functions, log_msg(), save_plot()
+├── data_cleaning_3prime.r       step 1a: QC for cellranger count (3′ / 5′)
+├── data_cleaning_flex.r         step 1b: QC for cellranger multi (Flex)
+├── clustering.r                 step 2: SCTransform, Harmony, clustering, markers
+├── hierarchical_annotation.r    step 3: reference-backed L1/L2 annotation
+├── data_cleaning.r              original stub (replaced by 1a/1b; can be deleted)
+└── time_to_cd4_recovery.r       separate clinical figure, not part of this pipeline
+
+<out_dir>/                       e.g. results/<cohort>/seurat
+├── objects/    <cohort>_qc.rds, _clustered.rds, _annotated.rds, monaco_immune_reference.rds
+├── tables/     qc/, clustering/, annotation/
+└── figures/    qc/, clustering/, annotation/
+```

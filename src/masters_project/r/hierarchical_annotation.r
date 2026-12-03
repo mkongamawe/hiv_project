@@ -181,6 +181,7 @@ tidy_l2 <- function(x) {
     "Non-switched memory B cells" = "Non-switched memory B",
     "Naive B cells" = "Naive B",
     "Natural killer cells" = "NK",
+    "Low-density basophils" = "Basophil",
     "Plasmacytoid dendritic cells" = "pDC",
     "Myeloid dendritic cells" = "cDC",
     "Classical monocytes" = "Classical monocyte",
@@ -731,7 +732,9 @@ protein_rules <- list(
   "^Vd2 gd T" = c(`TCR-Vd2` = "+"),
   "^Naive B" = c(IgD = "+", CD27 = "-"),
   "^Switched memory B" = c(CD27 = "+", IgD = "-"),
-  "^Non-switched memory B" = c(CD27 = "+", IgD = "+"),
+  # IgM memory B cells are IgM-high, IgD-low; naive B cells have the most IgD,
+  # so IgD alone cannot separate them within B cells.
+  "^Non-switched memory B" = c(CD27 = "+", IgM = "+"),
   "^Atypical B" = c(CD11c = "+", CD21 = "-"),
   "^Classical monocyte" = c(CD14 = "+", CD16 = "-"),
   "^Non-classical monocyte" = c(CD16 = "+", CD14 = "-"),

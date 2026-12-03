@@ -9,6 +9,7 @@ SoupX = "*"
 clustree = "*"
 dplyr = "*"
 ggplot2 = "*"
+ggrepel = "*"
 ggtext = "*"
 gt = "*"
 gtsummary = "*"
@@ -21,6 +22,9 @@ patchwork = "*"
 survival = "*"
 tidyverse = "*"
 
+[dependencies.DESeq2]
+bioc = true
+
 [dependencies.SingleCellExperiment]
 bioc = true
 
@@ -30,13 +34,22 @@ bioc = true
 [dependencies.UCell]
 bioc = true
 
+[dependencies.apeglm]
+bioc = true
+
 [dependencies.celldex]
 bioc = true
 
 [dependencies.decontX]
 bioc = true
 
+[dependencies.edgeR]
+bioc = true
+
 [dependencies.glmGamPoi]
+bioc = true
+
+[dependencies.limma]
 bioc = true
 
 [dependencies.presto]

@@ -13,7 +13,7 @@
 #   bash src/masters_project/bash/r_analysis_commands.sh <cohort> <step>   # run one step
 #
 #   cohort: ucsd | flex_pbmc
-#   step  : qc | cluster | annotate | annotate_wnn (flex_pbmc) | all
+#   step  : qc | cluster | annotate | annotate_wnn (flex_pbmc) | de (ucsd) | all
 #
 # On the HPC, submit steps as SLURM jobs rather than running on the login node:
 #   sbatch -p highmem -c 8 --mem 64G -t 08:00:00 -J ucsd_qc -o logs/%x_%j.out -e logs/%x_%j.err \
@@ -119,6 +119,20 @@ ucsd_annotate() {
         --remove_clusters 18
 }
 
+# Step 4: pseudobulk DE, high vs low viral load (3 vs 3). The single control
+# (SAMN16100341) cannot be tested on its own and is left out of the contrast.
+# Level 2 first; level 1 has more cells per sample and so more power.
+ucsd_de() {
+    for level in celltype_l2 celltype_l1; do
+        uvr run "$R_DIR/de_pseudobulk.r" -- \
+            --input "$UCSD_OUT/objects/ucsd_cohort_annotated.rds" \
+            --cohort ucsd_cohort \
+            --out_dir "$UCSD_OUT" \
+            --contrast high,low \
+            --level "$level"
+    done
+}
+
 # -----------------------------------------------------------------------------
 # Flex PBMC test cohort
 # -----------------------------------------------------------------------------
@@ -185,7 +199,7 @@ case "$1" in
         cohort="$1"; step="${2:-}"
         [ -n "$step" ] || usage
         case "$step" in
-            qc|cluster|annotate|annotate_wnn)
+            qc|cluster|annotate|annotate_wnn|de)
                 declare -F "${cohort}_${step}" >/dev/null || { echo "No step ${step} for ${cohort}" >&2; exit 1; }
                 "${cohort}_${step}" ;;
             all) "${cohort}_qc"; "${cohort}_cluster"; "${cohort}_annotate" ;;

@@ -25,7 +25,7 @@ flowchart TD
     S3["3. hierarchical_annotation.r<br/>L1 lineage: marker sets + SingleR (Monaco)<br/>L2 subtype: re-cluster within lineage"]
     AN[("&lt;cohort&gt;_annotated.rds")]
 
-    S4["4. Pseudobulk DESeq2<br/>(to do)"]
+    S4["4. de_pseudobulk.r<br/>sum counts per sample × cell type<br/>DESeq2 + edgeR QL"]
     S5["5. SCENIC regulons<br/>(to do)"]
 
     NF -->|count mode| Q3
@@ -43,6 +43,7 @@ flowchart TD
 | 1b | [`data_cleaning_flex.r`](data_cleaning_flex.r) | `cellranger_multi/<pool>/outs/per_sample_outs/` | `objects/<cohort>_qc.rds` |
 | 2 | [`clustering.r`](clustering.r) | `<cohort>_qc.rds` | `objects/<cohort>_clustered.rds` |
 | 3 | [`hierarchical_annotation.r`](hierarchical_annotation.r) | `<cohort>_clustered.rds` | `objects/<cohort>_annotated.rds` |
+| 4 | [`de_pseudobulk.r`](de_pseudobulk.r) | `<cohort>_annotated.rds` | `tables/de/<run>/`, `objects/<cohort>_pseudobulk_<level>.rds` |
 | – | [`qc_utils.r`](qc_utils.r) | – | Shared functions, sourced by all of the above |
 
 Other files: `time_to_cd4_recovery.r` is a separate clinical figure script and is not part of this pipeline. `data_cleaning.r` is the original stub and has been replaced by the two 1a/1b scripts; it can be deleted.
@@ -296,6 +297,7 @@ The labels above come from RNA, so protein is an **independent** check. Each lab
 - Treg = CD4⁺ CD25⁺ CD127⁻
 - MAIT = TCR Vα7.2⁺ CD161⁺
 - atypical B = CD11c⁺ CD21⁻ (compared within B cells, so the pan-B marker CD19 is only checked at level 1)
+- non-switched (IgM) memory B = CD27⁺ IgM⁺ (not IgD: naive B cells carry the most IgD)
 - basophil = FcεRIα⁺ CD123⁺ HLA-DR⁻; progenitor = CD34⁺ CD117⁺
 - non-classical monocyte = CD16⁺ CD14⁻
 
@@ -312,9 +314,54 @@ A label can pass *on average* while still containing some wrong cells: a naive C
 
 **Annotating the WNN clusters:** run the script again with `--cluster_col wsnn_res.0.6` and a different `--cohort` (e.g. `flex_pbmc_wnn`) so the outputs don't overwrite the RNA-based ones. Protein then helped build the clusters, so its validation is no longer independent; the script notes this in the log. Level-2 sub-clustering still uses the RNA Harmony embedding.
 
+## Step 4: Pseudobulk differential expression
+
+```bash
+bash src/masters_project/bash/r_analysis_commands.sh ucsd de
+```
+
+### Why pseudobulk
+
+Cells from one person are not independent replicates. Testing single cells treats thousands of cells as replicates and produces many false positives (Squair et al. 2021). The script **sums the raw counts of all cells of one cell type in one sample** and tests those sums, so the person is the unit of replication (Crowell et al. 2020, muscat).
+
+### What it does
+
+1. **Pseudobulk:** sums the counts in `--assay` (default `RNA`, the ambient-corrected counts) per `--sample_col` × `--level` (default `celltype_l2`). "(proliferating)" sub-labels are merged into their base type unless `--keep_states` is given. The sums for **all** samples, including ones outside the contrast, are saved in `objects/<cohort>_pseudobulk_<level>.rds` for later use.
+2. **Per cell type:** keeps samples with ≥ `--min_cells` cells (10). Tests the cell type only if each group has ≥ `--min_samples` samples (2). Genes are filtered with `edgeR::filterByExpr`.
+3. **Tests**, with design `~ [covariates +] group` (`--method both` by default):
+   - **DESeq2** Wald test. Fold changes are also shrunk with apeglm (`deseq2_log2FC_shrunk`): use those for ranking and plots, because shrinkage pulls noisy fold changes from low-count genes towards 0.
+   - **edgeR** quasi-likelihood F-test.
+   - `sig_both` marks genes with adjusted p < `--fdr` in both. **With 3 vs 3 samples, report `sig_both` genes as the main result.** In a test with 20 planted DE genes (3 vs 3), each method alone gave a few false positives or misses, but every `sig_both` gene was a planted one.
+4. **Sample PCA per cell type:** with few samples, one unusual sample can drive the result. Check `sample_pca.png` before reading any gene list.
+
+### Options to know
+
+| Option | Use |
+| --- | --- |
+| `--contrast high,low` | Test level first, reference second. Positive log2FC = higher in the test group |
+| `--level celltype_l1` | Lineage level: more cells per sample, more power, less resolution |
+| `--covariates donor_id` | **Paired designs** (the same donor in both conditions, e.g. Flex v1 IFN-treated vs untreated). Also `sex`, `batch`, etc. The script stops if a covariate is not constant within a sample, and skips cell types where it is confounded with the group |
+| `--sample_col` | The replicate unit. For sorted Flex data where one donor gives several samples (one per sorted population), keep `sample_id` but test within one sort population |
+| `--assay RNA_uncorrected` | Sensitivity check for ambient RNA (see below) |
+| `--exclude_genes '^MT-\|^RP[SL]'` | Leave out mitochondrial (`MT-`) and ribosomal (`RPS`/`RPL`) genes, e.g. if they dominate the results. The value is a regular expression; `\|` means "or" (type it without the backslash on the command line) |
+
+**Ambient RNA matters here:** in UCSD, high-viral-load samples have more ambient contamination (5.7–6.1% vs 2.1–2.7%). Uncorrected ambient RNA (e.g. immunoglobulin or interferon transcripts from other cells) would look like DE in every cell type. The corrected counts are therefore the default. A gene that is "DE" in many unrelated cell types, especially one highly expressed in another cell type, is suspect.
+
+### Outputs
+
+Results go into `tables/de/<cohort>_<level>_<test>_vs_<ref>/` and `figures/de/<same>/`.
+
+| File | Use it to |
+| --- | --- |
+| `summary.csv` | **Check first.** Per cell type: samples per group, cells, genes tested, DE counts per method and `both_sig`; or why it was skipped |
+| `<celltype>.csv` | Full results: `baseMean`, `deseq2_log2FC`, `deseq2_log2FC_shrunk`, `deseq2_padj`, `edger_log2FC`, `edger_padj`, `sig_both` |
+| `all_celltypes.csv` | All cell types in one table (for filtering or GSEA input) |
+| `cells_per_sample.csv` | Cells behind every pseudobulk sample |
+| `sample_pca.png` | Per-cell-type sample PCA: do samples separate by condition? Any outlier? |
+| `volcano_<celltype>.png`, `de_counts.png` | Volcano plots (red = significant in both methods) and DE counts per cell type |
+
 ## Steps to come
 
-- **4. Pseudobulk DESeq2:** sum counts per sample × `celltype_l2` (from `RNA_uncorrected` in `_qc.rds`, or the corrected counts; compare both), then DESeq2 with `~ condition` (plus donor or batch where the design allows).
 - **5. SCENIC:** regulon inference per cell type, probably with pySCENIC.
 
 ## Running on the HPC
@@ -352,6 +399,7 @@ A record of analysis decisions and why they were made. Add to it as you go.
 | 2026-12-03 | All | Added a Basophil marker set to annotation | Flex resolved a real basophil cluster (CPA3, HDC, GATA2, MS4A2, CLC) that the marker sets did not cover |
 | 2026-12-03 | All | Annotation rules: weak NK marker set genes (GNLY, KLRD1) removed; weak marker calls lose ties to confident SingleR; Platelet call needs margin ≥ 0.25; new `Progenitor` class; small lineages (≥ 30 cells) are sub-clustered; CD19 dropped from B-subtype protein checks | UCSD clusters 0, 5 and 12 (~10,000 cells, SingleR: T 68-81%) were labelled NK on a marker margin of 0.02-0.04. Flex WNN cluster 22 (cDC1 + CD34⁺CD117⁺ progenitors + platelet RNA, SingleR "Progenitor") was labelled Platelet and dropped. CD19 does not separate B subtypes |
 | 2026-12-03 | Flex PBMC | Also remove RNA cluster 17 (`--remove_clusters 15,17,20`); WNN run removes WNN cluster 12 | WNN cluster 12 = mito genes + non-specific antibody binding (CD235ab); it holds RNA 15 and 74 of the 79 cells of RNA 17 (low UMIs, unusual markers) |
+| 2026-12-03 | UCSD | DE: pseudobulk per sample × cell type, DESeq2 + edgeR QL, contrast high vs low (3 vs 3), control left out; ambient-corrected counts | Only one control sample, so it cannot form a group. Pseudobulk avoids pseudoreplication. Two methods agreeing is the robustness check with n = 3. Ambient contamination is higher in high-VL samples, so uncorrected counts would create false DE |
 | 2026-12-03 | All (ADT) | Added protein normalisation, WNN joint clustering (`clustering.r`) and protein validation of RNA labels (`hierarchical_annotation.r`) | The user's own study will use antibody capture. The Flex PBMC panel has 184 features (~175 antibodies + 9 isotype controls), enough for protein to carry real weight. RNA-only clusters stay the default so validation is independent |
 | 2026-12-02 | UCSD | DE contrast will be high vs low viral load (3 vs 3) | Only one control sample (SAMN16100341); a group of one cannot estimate donor variation |
 
@@ -385,11 +433,12 @@ src/masters_project/r/
 ├── data_cleaning_flex.r         step 1b: QC for cellranger multi (Flex)
 ├── clustering.r                 step 2: SCTransform, Harmony, clustering, markers
 ├── hierarchical_annotation.r    step 3: reference-backed L1/L2 annotation
+├── de_pseudobulk.r              step 4: pseudobulk DE per cell type (DESeq2 + edgeR)
 ├── data_cleaning.r              original stub (replaced by 1a/1b; can be deleted)
 └── time_to_cd4_recovery.r       separate clinical figure, not part of this pipeline
 
 <out_dir>/                       e.g. results/<cohort>/seurat
-├── objects/    <cohort>_qc.rds, _clustered.rds, _annotated.rds, monaco_immune_reference.rds
-├── tables/     qc/, clustering/, annotation/
-└── figures/    qc/, clustering/, annotation/
+├── objects/    <cohort>_qc.rds, _clustered.rds, _annotated.rds, _pseudobulk_<level>.rds, monaco_immune_reference.rds
+├── tables/     qc/, clustering/, annotation/, de/
+└── figures/    qc/, clustering/, annotation/, de/
 ```

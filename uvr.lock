@@ -231,6 +231,30 @@ url = "https://cran.r-project.org/src/contrib/DBI_1.4.0.tar.gz"
 checksum = "md5:ef3752140770dafc063a8fbd35ee18f8"
 
 [[package]]
+name = "DESeq2"
+version = "1.50.2"
+source = "bioconductor"
+raw_version = "1.50.2"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/DESeq2_1.50.2.tar.gz"
+checksum = "md5:25808f3c95fae4e5a1e0baa8e8035e6e"
+requires = [
+    "S4Vectors",
+    "IRanges",
+    "GenomicRanges",
+    "SummarizedExperiment",
+    "BiocGenerics",
+    "Biobase",
+    "BiocParallel",
+    "matrixStats",
+    "locfit",
+    "ggplot2",
+    "Rcpp",
+    "MatrixGenerics",
+    "Rcpp",
+    "RcppArmadillo",
+]
+
+[[package]]
 name = "DelayedArray"
 version = "0.36.1"
 source = "bioconductor"
@@ -601,6 +625,19 @@ checksum = "md5:0f24c07b71d4b23f98bad0e0a42041f3"
 requires = [
     "Rcpp",
     "Matrix",
+    "Rcpp",
+    "RcppEigen",
+]
+
+[[package]]
+name = "RcppNumerical"
+version = "0.7.0"
+source = "cran"
+raw_version = "0.7-0"
+url = "https://cran.r-project.org/src/contrib/RcppNumerical_0.7-0.tar.gz"
+checksum = "md5:03aada196a1657eaf7eabbd056304b20"
+requires = [
+    "Rcpp",
     "Rcpp",
     "RcppEigen",
 ]
@@ -1099,6 +1136,23 @@ requires = [
 ]
 
 [[package]]
+name = "apeglm"
+version = "1.32.0"
+source = "bioconductor"
+raw_version = "1.32.0"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/apeglm_1.32.0.tar.gz"
+checksum = "md5:844f77046de2ac9d9e92d6ae42a8189e"
+requires = [
+    "emdbook",
+    "SummarizedExperiment",
+    "GenomicRanges",
+    "Rcpp",
+    "Rcpp",
+    "RcppEigen",
+    "RcppNumerical",
+]
+
+[[package]]
 name = "askpass"
 version = "1.2.1"
 source = "cran"
@@ -1130,6 +1184,30 @@ source = "cran"
 raw_version = "0.1-6"
 url = "https://cran.r-project.org/src/contrib/base64enc_0.1-6.tar.gz"
 checksum = "md5:2c4ecc969451a673ee05eb2e725fcbaf"
+
+[[package]]
+name = "bbmle"
+version = "1.0.26"
+source = "cran"
+raw_version = "1.0.26"
+url = "https://cran.r-project.org/src/contrib/bbmle_1.0.26.tar.gz"
+checksum = "md5:91c6fdb5331d44e6e6035e11997b3338"
+requires = [
+    "numDeriv",
+    "lattice",
+    "MASS",
+    "bdsmatrix",
+    "Matrix",
+    "mvtnorm",
+]
+
+[[package]]
+name = "bdsmatrix"
+version = "1.3.7"
+source = "cran"
+raw_version = "1.3-7"
+url = "https://cran.r-project.org/src/contrib/bdsmatrix_1.3-7.tar.gz"
+checksum = "md5:9bd961875808728b8d78e934855d3175"
 
 [[package]]
 name = "beachmat"
@@ -1506,6 +1584,15 @@ requires = [
 ]
 
 [[package]]
+name = "coda"
+version = "0.19.4-4.1"
+source = "cran"
+raw_version = "0.19-4.1"
+url = "https://cran.r-project.org/src/contrib/coda_0.19-4.1.tar.gz"
+checksum = "md5:ad15d9b971ee8593ddfeb74430775c81"
+requires = ["lattice"]
+
+[[package]]
 name = "codetools"
 version = "0.2.20"
 source = "cran"
@@ -1811,6 +1898,21 @@ checksum = "md5:5fde3f422aba2f92441e604eefb6cc55"
 requires = [
     "limma",
     "locfit",
+]
+
+[[package]]
+name = "emdbook"
+version = "1.3.14"
+source = "cran"
+raw_version = "1.3.14"
+url = "https://cran.r-project.org/src/contrib/emdbook_1.3.14.tar.gz"
+checksum = "md5:63250dc1fae2991714a40e09882b0a74"
+requires = [
+    "MASS",
+    "lattice",
+    "plyr",
+    "coda",
+    "bbmle",
 ]
 
 [[package]]
@@ -2416,21 +2518,22 @@ requires = [
 
 [[package]]
 name = "haven"
-version = "2.5.5"
+version = "2.6.0"
 source = "cran"
-raw_version = "2.5.5"
-url = "https://cran.r-project.org/src/contrib/haven_2.5.5.tar.gz"
-checksum = "md5:facac99e920be087ad5d1d65e5f74110"
+raw_version = "2.6.0"
+url = "https://cran.r-project.org/src/contrib/haven_2.6.0.tar.gz"
+checksum = "md5:d0a4558524744710c6ceb62bfa12c69c"
 requires = [
     "cli",
     "forcats",
     "hms",
     "lifecycle",
-    "readr",
     "rlang",
+    "S7",
     "tibble",
     "tidyselect",
     "vctrs",
+    "cli",
     "cpp11",
 ]
 
@@ -2886,6 +2989,14 @@ requires = [
     "tidyselect",
     "vctrs",
 ]
+
+[[package]]
+name = "mvtnorm"
+version = "1.5.0"
+source = "cran"
+raw_version = "1.5-0"
+url = "https://cran.r-project.org/src/contrib/mvtnorm_1.5-0.tar.gz"
+checksum = "md5:039cbb95c4c11960cf87fdecf26ee510"
 
 [[package]]
 name = "numDeriv"
@@ -3842,11 +3953,11 @@ checksum = "md5:ffb4244c6d4cacdd4ac8ef187699707c"
 
 [[package]]
 name = "systemfonts"
-version = "1.3.4"
+version = "1.3.5"
 source = "cran"
-raw_version = "1.3.4"
-url = "https://cran.r-project.org/src/contrib/systemfonts_1.3.4.tar.gz"
-checksum = "md5:46aabda9e6a407fc69582746c9d389a1"
+raw_version = "1.3.5"
+url = "https://cran.r-project.org/src/contrib/systemfonts_1.3.5.tar.gz"
+checksum = "md5:1ce6a378b694f9c5f0ed9e0289ec7fdc"
 requires = [
     "base64enc",
     "jsonlite",

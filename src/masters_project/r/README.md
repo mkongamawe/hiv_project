@@ -203,6 +203,21 @@ Harmony removes whatever differs between batches. If every batch contains only o
 
 For unsorted PBMC (UCSD, the Flex PBMC test), `sample_id` is right.
 
+### Protein (antibody capture) and WNN
+
+If the object has an `ADT` assay (Flex or CITE-seq with antibody capture), `clustering.r` also does the following. Use `--no_wnn` to skip it.
+
+1. **CLR-normalises** the protein counts across cells (`margin = 2`, the standard for antibody data).
+2. **Builds a protein embedding:** PCA on informative antibodies (detected in ≥ 1% of cells; **isotype controls excluded**), then Harmony with the same `--batch_col`. `--adt_npcs` (default 18) sets how many protein PCs are used.
+3. **WNN joint clustering** (weighted nearest neighbours; Hao et al. 2021). For each cell, it learns how much to trust RNA and protein, combines them in one graph, and clusters at the same resolutions. Results go in `wsnn_res.<r>`, with a `wnn.umap` reduction and per-cell `RNA.weight` / `ADT.weight`.
+4. **Keeps the RNA-only clusters as the default.** The protein data can then still *independently* check them in step 3. The WNN clusters sit alongside.
+
+Two clusterings, two jobs: **RNA-only + protein validation** is the independent check, and **WNN** is the best partition of the cells. Comparing them is informative. Where WNN splits an RNA cluster (e.g. naive vs memory T cells by CD45RA/CD45RO protein), protein adds resolution. The **adjusted Rand index** (logged and stored in `obj@misc$clustering$wnn`) summarises agreement: 1 = identical, 0 = chance.
+
+Protein names differ between panels (`Hu.CD4_RPA.T4`, `CD4_TotalSeqB`, `Hu.HLA.DR`). `qc_utils.r::find_adt()` matches proteins on a normalised name with common aliases (CD8/CD8a, CD279/PD-1, CD197/CCR7, …). Isotype controls are recognised by `isotype`, `control` or `ctrl` in the name.
+
+**Feature reference for your own study:** `cellranger multi` needs a feature-reference CSV listing exactly your panel's antibodies and barcode sequences. Get it from the antibody supplier for your cocktail and lot, or assemble it from each antibody's datasheet. Columns: `id,name,read,pattern,sequence,feature_type`. Take `read` and `pattern` from the supplier for your TotalSeq format, check that format is compatible with your Flex chemistry, and include isotype controls.
+
 ### Outputs
 
 | File | Use it to |
@@ -214,6 +229,16 @@ For unsorted PBMC (UCSD, the Flex PBMC test), `sample_id` is right.
 | `tables/clustering/<cohort>_cluster_summary.csv` | Per cluster: size, number of batches, `max_batch_pct`, median UMIs, mito, doublet score |
 | `tables/clustering/<cohort>_markers_all.csv`, `*_markers_top10.csv` | Marker genes per cluster |
 | `figures/clustering/*_umap_overview.png`, `*_umap_by_condition.png`, `*_tsne_clusters.png`, `*_qc_by_cluster.png`, `*_cluster_composition.png`, `*_elbow.png` | Supporting plots |
+
+With an ADT assay, these are added:
+
+| File | Use it to |
+| --- | --- |
+| `figures/clustering/<cohort>_adt_canonical_by_rna_cluster.png` | Canonical proteins on the RNA-only clusters: a first look at protein agreement |
+| `figures/clustering/<cohort>_wnn_vs_rna_umap.png`, `*_rna_vs_wnn_heatmap.png`, `tables/clustering/*_rna_vs_wnn_clusters.csv` | How WNN clusters relate to RNA clusters (which RNA clusters protein splits or merges) |
+| `figures/clustering/<cohort>_wnn_rna_weight.png` | Per WNN cluster: how much RNA vs protein drove the neighbours |
+| `tables/clustering/<cohort>_wnn_markers_protein.csv`, `*_wnn_markers_rna.csv`, `figures/clustering/*_wnn_markers_protein_dotplot.png` | Protein and gene markers of the WNN clusters |
+| `tables/clustering/<cohort>_wnn_clusters_per_resolution.csv` | WNN clusters per resolution |
 
 **What to check in `cluster_summary.csv`:**
 
@@ -260,6 +285,29 @@ For unsorted PBMC (UCSD, the Flex PBMC test), `sample_id` is right.
 
 **What to check:** every `REVIEW` row; L2 labels with low `singler_top_frac` (< 0.4 means the reference match is weak, so confirm with markers); and any lineage moves that look surprising.
 
+### Protein validation (when an ADT assay is present)
+
+The labels above come from RNA, so protein is an **independent** check. Each label has expected surface phenotypes, based on standard flow-cytometry definitions, set in `protein_rules` in the script. For example:
+
+- naive CD4 T = CD4⁺ CD45RA⁺ CD45RO⁻ CD8⁻
+- Treg = CD4⁺ CD25⁺ CD127⁻
+- MAIT = TCR Vα7.2⁺ CD161⁺
+- atypical B = CD19⁺ CD11c⁺ CD21⁻
+- non-classical monocyte = CD16⁺ CD14⁻
+
+For each label and protein, the label's mean CLR expression is z-scored against the comparison labels. Level-1 labels are compared with all other labels. Level-2 labels are compared with the other labels **in the same lineage**: non-classical vs classical monocytes, naive CD4 vs other T cells. Otherwise any monocyte would look "CD14-high" next to lymphocytes. A "+" expects z > 0 and a "−" expects z < 0. Proteins not in the panel are skipped.
+
+| File | Use it to |
+| --- | --- |
+| `tables/annotation/<cohort>_protein_validation_summary.csv` | **Check first.** Each label is `supported` (all checks pass), `partly supported` (≥ 50%) or `contradicted`, with the failing proteins listed |
+| `tables/annotation/<cohort>_protein_validation_checks.csv` | Every individual check: protein, expected sign, mean CLR, z, comparison group |
+| `figures/annotation/<cohort>_protein_validation.png` | Heatmap of the checks (✗ marks a check that failed) |
+| `figures/annotation/<cohort>_protein_dotplot_l2.png` | Canonical proteins for every level-2 label |
+
+A label can pass *on average* while still containing some wrong cells: a naive CD4 cluster with a few CD8⁺ cells still has higher mean CD4. Use the dot plot, or protein feature plots, to look for mixtures. A `partly supported` or `contradicted` label means look again: check the markers, or see whether the WNN clustering splits it.
+
+**Annotating the WNN clusters:** run the script again with `--cluster_col wsnn_res.0.6` and a different `--cohort` (e.g. `flex_pbmc_wnn`) so the outputs don't overwrite the RNA-based ones. Protein then helped build the clusters, so its validation is no longer independent; the script notes this in the log. Level-2 sub-clustering still uses the RNA Harmony embedding.
+
 ## Steps to come
 
 - **4. Pseudobulk DESeq2:** sum counts per sample × `celltype_l2` (from `RNA_uncorrected` in `_qc.rds`, or the corrected counts; compare both), then DESeq2 with `~ condition` (plus donor or batch where the design allows).
@@ -295,6 +343,10 @@ A record of analysis decisions and why they were made. Add to it as you go.
 | 2026-12-02 | All | No integration across cohorts | UCSD (3′) and Flex PBMC are separate studies, analysed in parallel. Cross-sample integration is planned only for the Flex v1 data (GSE306664) |
 | 2026-12-02 | UCSD | Clustering: SCTransform v2, Harmony on `sample_id`, 30 PCs, resolution 0.6 (22 clusters) | Before Harmony, samples formed their own islands; after, all clusters contain 6–7 samples |
 | 2026-12-02 | UCSD | Remove cluster 18 (`--remove_clusters 18`); platelets (cluster 20) dropped by label | Cluster 18: markers mostly unnamed lncRNAs, low UMIs, highest mito. Cluster 20: platelets, not PBMC |
+| 2026-12-03 | Flex PBMC | Clustering: defaults (Harmony on `sample_id`, 30 PCs, resolution 0.6, 23 clusters) | The 4 samples are ~25% of every cluster even before Harmony: no batch effect (aliquots of the same PBMC in one pool) |
+| 2026-12-03 | Flex PBMC | Remove clusters 15 and 20 (`--remove_clusters 15,20`) | 15: stressed/dying T cells (top markers MT-ND*, highest mito, low UMIs). 20: 32 cells with low UMIs, ~30% decontX contamination and a mixed monocyte/T profile |
+| 2026-12-03 | All | Added a Basophil marker set to annotation | Flex resolved a real basophil cluster (CPA3, HDC, GATA2, MS4A2, CLC) that the marker sets did not cover |
+| 2026-12-03 | All (ADT) | Added protein normalisation, WNN joint clustering (`clustering.r`) and protein validation of RNA labels (`hierarchical_annotation.r`) | The user's own study will use antibody capture. The Flex PBMC panel has 184 features (~175 antibodies + 9 isotype controls), enough for protein to carry real weight. RNA-only clusters stay the default so validation is independent |
 | 2026-12-02 | UCSD | DE contrast will be high vs low viral load (3 vs 3) | Only one control sample (SAMN16100341); a group of one cannot estimate donor variation |
 
 UCSD points to remember for DE:

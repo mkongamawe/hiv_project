@@ -13,7 +13,7 @@
 #   bash src/masters_project/bash/r_analysis_commands.sh <cohort> <step>   # run one step
 #
 #   cohort: ucsd | flex_pbmc
-#   step  : qc | cluster | annotate | all
+#   step  : qc | cluster | annotate | annotate_wnn (flex_pbmc) | all
 #
 # On the HPC, submit steps as SLURM jobs rather than running on the login node:
 #   sbatch -p highmem -c 8 --mem 64G -t 08:00:00 -J ucsd_qc -o logs/%x_%j.out -e logs/%x_%j.err \
@@ -142,12 +142,26 @@ flex_pbmc_cluster() {
         --out_dir "$FLEX_OUT"
 }
 
-# Step 3: no clusters removed yet. Fill in --remove_clusters after reviewing
-# the clustering outputs.
+# Step 3: clusters 15 (stressed T: MT-ND* markers, highest mito) and 20 (low
+# UMIs, ~30% ambient contamination, mixed monocyte/T signal) removed after
+# reviewing the clustering outputs on 2026-12-03.
 flex_pbmc_annotate() {
     uvr run "$R_DIR/hierarchical_annotation.r" -- \
         --input "$FLEX_OUT/objects/flex_pbmc_clustered.rds" \
         --cohort flex_pbmc \
+        --out_dir "$FLEX_OUT" \
+        --remove_clusters 15,20
+}
+
+# Step 3 (WNN variant): annotate the joint RNA + protein clusters as well.
+# Written under the cohort name flex_pbmc_wnn so nothing above is overwritten.
+# Protein helped build these clusters, so the protein validation is no longer
+# independent; compare with the RNA-based run above.
+flex_pbmc_annotate_wnn() {
+    uvr run "$R_DIR/hierarchical_annotation.r" -- \
+        --input "$FLEX_OUT/objects/flex_pbmc_clustered.rds" \
+        --cluster_col wsnn_res.0.6 \
+        --cohort flex_pbmc_wnn \
         --out_dir "$FLEX_OUT"
 }
 
@@ -167,7 +181,9 @@ case "$1" in
         cohort="$1"; step="${2:-}"
         [ -n "$step" ] || usage
         case "$step" in
-            qc|cluster|annotate) "${cohort}_${step}" ;;
+            qc|cluster|annotate|annotate_wnn)
+                declare -F "${cohort}_${step}" >/dev/null || { echo "No step ${step} for ${cohort}" >&2; exit 1; }
+                "${cohort}_${step}" ;;
             all) "${cohort}_qc"; "${cohort}_cluster"; "${cohort}_annotate" ;;
             *) usage ;;
         esac

@@ -750,3 +750,51 @@ merge_samples <- function(objs, project) {
   merged$orig.ident <- merged$sample_id
   merged
 }
+
+# -----------------------------------------------------------------------------
+# Antibody capture (ADT) helpers, used by clustering.r and
+# hierarchical_annotation.r whenever the object has an "ADT" assay.
+# -----------------------------------------------------------------------------
+
+# Isotype controls (non-specific binding background): excluded from the
+# protein PCA and from marker plots.
+adt_isotypes <- function(features) {
+  grep("isotype|control|ctrl", features, ignore.case = TRUE, value = TRUE)
+}
+
+# Antibody names differ by vendor/panel ("Hu.CD4_RPA.T4" -> "Hu.CD4-RPA.T4" in
+# Seurat, "CD4_TotalSeqB", "Hu.HLA.DR"), so proteins are matched on a
+# normalised key: vendor prefix and clone/format suffix removed, punctuation
+# dropped, upper case. Aliases cover common alternative names.
+adt_aliases <- list(
+  CD8 = c("CD8", "CD8a"), CD279 = c("CD279", "PD-1", "PD1"),
+  CD197 = c("CD197", "CCR7"), CD127 = c("CD127", "IL7R"),
+  `HLA-DR` = c("HLA-DR", "HLADR"), CD303 = c("CD303", "BDCA2"),
+  CD1c = c("CD1c", "BDCA1"), CD141 = c("CD141", "BDCA3"),
+  `TCR-Va7.2` = c("TCR.Va7.2", "TCRVa7.2"), `TCR-Vd2` = c("TCR.Vd2", "TCRVd2"),
+  CD335 = c("CD335", "NKp46"), CD11c = c("CD11c"), CD21 = c("CD21"),
+  IgD = c("IgD"), IgM = c("IgM")
+)
+adt_key <- function(x) {
+  x <- sub("^(Hu|HuMs|HuMsRt|Ms|Rt)[.]", "", x)
+  x <- sub("[-_](TotalSeq[A-C]?|[A-Za-z0-9.]*[0-9][A-Za-z0-9.]*)$", "", x)  # clone / format suffix
+  toupper(gsub("[^A-Za-z0-9]", "", x))
+}
+find_adt <- function(features, protein) {
+  keys <- adt_key(features)
+  targets <- toupper(gsub("[^A-Za-z0-9]", "", adt_aliases[[protein]] %||% protein))
+  hit <- features[keys %in% targets]
+  if (length(hit)) hit[1] else NA_character_
+}
+
+# CLR normalisation across cells (margin = 2), the standard for CITE-seq/Flex
+# protein. Done once; skipped if the data layer already holds CLR values.
+normalize_adt <- function(obj) {
+  if (!"ADT" %in% Assays(obj)) return(obj)
+  if (!isTRUE(obj@misc$adt_normalized)) {
+    obj <- NormalizeData(obj, assay = "ADT", normalization.method = "CLR",
+                         margin = 2, verbose = FALSE)
+    obj@misc$adt_normalized <- TRUE
+  }
+  obj
+}

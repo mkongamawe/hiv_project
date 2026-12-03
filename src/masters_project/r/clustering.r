@@ -96,6 +96,18 @@ opts <- parse_args(OptionParser(
       default = FALSE,
       help = "Skip t-SNE"
     ),
+    make_option(
+      "--no_wnn",
+      action = "store_true",
+      default = FALSE,
+      help = "Skip protein (ADT) / WNN joint clustering even if an ADT assay is present"
+    ),
+    make_option(
+      "--adt_npcs",
+      type = "integer",
+      default = 18,
+      help = "Protein PCs used for WNN (capped at n antibodies - 1) [%default]"
+    ),
     make_option("--seed", type = "integer", default = 42)
   )
 ))
@@ -507,9 +519,138 @@ save_plot(
 )
 
 # -----------------------------------------------------------------------------
+# 5b. Protein (ADT): normalisation, protein embedding, WNN joint clustering
+# -----------------------------------------------------------------------------
+# Runs only when the object has an ADT assay (Flex / CITE-seq with antibody
+# capture). The RNA-only clusters above stay the default identity, so the
+# protein data can still be used to validate them independently; the WNN
+# clusters (RNA + protein, Hao et al. 2021) are added alongside as wsnn_res.*.
+wnn_info <- NULL
+if ("ADT" %in% Assays(obj) && !opts$no_wnn) {
+  obj <- normalize_adt(obj)
+  adt_feats <- rownames(obj[["ADT"]])
+  iso <- adt_isotypes(adt_feats)
+  adt_counts <- LayerData(obj, assay = "ADT", layer = "counts")
+  # Antibodies seen in at least 1% of cells, isotype controls excluded.
+  detected <- adt_feats[Matrix::rowSums(adt_counts > 0) >= 0.01 * ncol(obj)]
+  adt_use <- setdiff(detected, iso)
+  log_msg("ADT: ", length(adt_feats), " antibodies (", length(iso),
+          " isotype controls); ", length(adt_use), " used for the protein embedding")
+
+  # Canonical proteins, matched to this panel's names (missing ones skipped).
+  canon_prot <- c("CD3", "CD4", "CD8", "CD45RA", "CD45RO", "CD197", "CD127", "CD25",
+                  "CD279", "TIGIT", "TCR-Va7.2", "TCR-Vd2", "CD56", "CD16", "CD14",
+                  "CD19", "CD20", "CD27", "IgD", "CD21", "CD11c", "CD38", "CD123",
+                  "CD303", "CD1c", "HLA-DR")
+  canon_adt <- unique(na.omit(map_chr(canon_prot, ~ find_adt(adt_feats, .x))))
+  if (length(canon_adt)) {
+    save_plot(
+      DotPlot(obj, assay = "ADT", features = canon_adt, group.by = cluster_col) +
+        RotatedAxis() + labs(title = paste("Canonical proteins (CLR) by RNA cluster,", cluster_col)),
+      fig_dir, pfx("adt_canonical_by_rna_cluster.png"),
+      w = max(10, 0.4 * length(canon_adt) + 4), h = 8
+    )
+  }
+
+  if (length(adt_use) < 5) {
+    log_msg("Fewer than 5 informative antibodies: skipping WNN")
+  } else {
+    adims <- seq_len(min(opts$adt_npcs, length(adt_use) - 1))
+    VariableFeatures(obj[["ADT"]]) <- adt_use
+    obj <- ScaleData(obj, assay = "ADT", features = adt_use, verbose = FALSE)
+    obj <- RunPCA(obj, assay = "ADT", features = adt_use, npcs = max(adims),
+                  reduction.name = "apca", reduction.key = "apca_",
+                  seed.use = opts$seed, verbose = FALSE)
+    log_msg("Harmony on the protein PCA (", max(adims), " dims)")
+    obj <- RunHarmony(obj, group.by.vars = opts$batch_col, reduction.use = "apca",
+                      dims.use = adims, reduction.save = "harmony_adt", verbose = FALSE)
+
+    log_msg("WNN: combining RNA (harmony) and protein (harmony_adt) neighbours")
+    obj <- FindMultiModalNeighbors(
+      obj, reduction.list = list("harmony", "harmony_adt"),
+      dims.list = list(dims, adims),
+      modality.weight.name = c("RNA.weight", "ADT.weight"), verbose = FALSE
+    )
+    for (r in resolutions) {
+      obj <- FindClusters(obj, graph.name = "wsnn", algorithm = 3, resolution = r,
+                          random.seed = opts$seed, verbose = FALSE)
+    }
+    wnn_col <- paste0("wsnn_res.", opts$resolution)
+    obj <- RunUMAP(obj, nn.name = "weighted.nn", reduction.name = "wnn.umap",
+                   reduction.key = "wnnUMAP_", seed.use = opts$seed, verbose = FALSE)
+    n_wnn <- map_int(paste0("wsnn_res.", resolutions), ~ n_distinct(obj[[.x, drop = TRUE]]))
+    log_msg("WNN clusters per resolution: ", paste0(resolutions, "=", n_wnn, collapse = ", "))
+    write_csv(tibble(resolution = resolutions, n_clusters = n_wnn),
+              file.path(tab_dir, pfx("wnn_clusters_per_resolution.csv")))
+
+    # How the RNA-only and WNN partitions relate (adjusted Rand index: 1 =
+    # identical, 0 = no more agreement than chance).
+    ari <- function(a, b) {
+      tab <- table(a, b); n <- sum(tab)
+      sc <- sum(choose(tab, 2)); sa <- sum(choose(rowSums(tab), 2)); sb <- sum(choose(colSums(tab), 2))
+      expct <- sa * sb / choose(n, 2)
+      (sc - expct) / ((sa + sb) / 2 - expct)
+    }
+    ari_val <- ari(obj[[cluster_col, drop = TRUE]], obj[[wnn_col, drop = TRUE]])
+    log_msg("RNA (", cluster_col, ") vs WNN (", wnn_col, ") adjusted Rand index: ", round(ari_val, 3))
+    cross <- obj@meta.data |>
+      count(rna_cluster = .data[[cluster_col]], wnn_cluster = .data[[wnn_col]], name = "n_cells") |>
+      group_by(wnn_cluster) |> mutate(pct_of_wnn_cluster = round(100 * n_cells / sum(n_cells), 1)) |>
+      ungroup()
+    write_csv(cross, file.path(tab_dir, pfx("rna_vs_wnn_clusters.csv")))
+
+    p_wnn <- (DimPlot(obj, reduction = "umap", group.by = cluster_col, label = TRUE, repel = TRUE) +
+                labs(title = paste("RNA-only clusters,", cluster_col)) + NoLegend()) |
+      (DimPlot(obj, reduction = "wnn.umap", group.by = wnn_col, label = TRUE, repel = TRUE) +
+         labs(title = paste("WNN clusters,", wnn_col)) + NoLegend()) |
+      (DimPlot(obj, reduction = "wnn.umap", group.by = cluster_col, label = TRUE, repel = TRUE) +
+         labs(title = "WNN UMAP, coloured by RNA clusters") + NoLegend())
+    save_plot(p_wnn, fig_dir, pfx("wnn_vs_rna_umap.png"), w = 22, h = 7.5)
+
+    p_cross <- ggplot(cross, aes(wnn_cluster, rna_cluster, fill = pct_of_wnn_cluster)) +
+      geom_tile() + scale_fill_viridis_c() +
+      labs(title = paste0("Where each WNN cluster's cells sit in the RNA clustering (ARI = ",
+                          round(ari_val, 2), ")"),
+           x = "WNN cluster", y = "RNA cluster", fill = "% of WNN\ncluster") +
+      theme_minimal(base_size = 10)
+    save_plot(p_cross, fig_dir, pfx("rna_vs_wnn_heatmap.png"), w = 11, h = 8)
+
+    # Modality weights: high RNA.weight = RNA drove the neighbours for that cell.
+    save_plot(VlnPlot(obj, features = "RNA.weight", group.by = wnn_col, pt.size = 0) +
+                NoLegend() + labs(title = "RNA weight per WNN cluster (1 - protein weight)"),
+              fig_dir, pfx("wnn_rna_weight.png"), w = 12, h = 5)
+
+    # Markers for WNN clusters: proteins and genes.
+    Idents(obj) <- wnn_col
+    log_msg("Protein and RNA markers for ", n_distinct(Idents(obj)), " WNN clusters")
+    adt_markers <- FindAllMarkers(obj, assay = "ADT", features = adt_use, only.pos = TRUE,
+                                  logfc.threshold = 0.1, min.pct = 0.1, verbose = FALSE) |>
+      as_tibble() |> arrange(cluster, p_val_adj, desc(avg_log2FC))
+    write_csv(adt_markers, file.path(tab_dir, pfx("wnn_markers_protein.csv")))
+    wnn_rna_markers <- FindAllMarkers(obj, assay = "SCT", only.pos = TRUE, min.pct = 0.25,
+                                      logfc.threshold = 0.25, verbose = FALSE) |>
+      as_tibble() |> arrange(cluster, p_val_adj, desc(avg_log2FC))
+    write_csv(wnn_rna_markers, file.path(tab_dir, pfx("wnn_markers_rna.csv")))
+    top_prot <- adt_markers |> filter(p_val_adj < 0.05) |> group_by(cluster) |>
+      slice_max(avg_log2FC, n = 3, with_ties = FALSE) |> pull(gene) |> unique()
+    if (length(top_prot)) {
+      save_plot(DotPlot(obj, assay = "ADT", features = top_prot) + RotatedAxis() +
+                  labs(title = "Top 3 proteins per WNN cluster (CLR)"),
+                fig_dir, pfx("wnn_markers_protein_dotplot.png"),
+                w = max(12, 0.3 * length(top_prot) + 4), h = 8)
+    }
+    Idents(obj) <- cluster_col
+
+    wnn_info <- list(wnn_col = wnn_col, adt_features_used = adt_use, isotypes = iso,
+                     adt_npcs = max(adims), ari_rna_vs_wnn = ari_val)
+  }
+}
+
+# -----------------------------------------------------------------------------
 # 6. Save
 # -----------------------------------------------------------------------------
 obj@misc$clustering <- list(
+  wnn = wnn_info,
   cluster_col = cluster_col,
   resolutions = resolutions,
   npcs = opts$npcs,

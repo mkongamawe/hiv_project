@@ -129,6 +129,7 @@ l1_sets <- list(
   Monocyte = c("CD14", "LYZ", "S100A8", "S100A9", "FCN1", "CSF1R"),
   cDC = c("FCER1A", "CD1C", "CLEC10A", "CLEC9A"),
   pDC = c("LILRA4", "CLEC4C", "LRRC26", "SERPINF1", "IL3RA"),
+  Basophil = c("CPA3", "MS4A2", "HDC", "GATA2", "CLC", "ENPP3"),
   Platelet = c("PPBP", "PF4", "GP9", "GP1BB", "ITGA2B", "TUBB1"),
   Erythrocyte = c("HBB", "HBA1", "HBA2", "ALAS2")
 )
@@ -162,7 +163,8 @@ monaco_to_l1 <- function(x) {
     str_detect(x, "Plasmacytoid") ~ "pDC",
     str_detect(x, "Myeloid dendritic") ~ "cDC",
     str_detect(x, "Progenitor") ~ "Progenitor",
-    str_detect(x, "neutrophils|basophils") ~ "Granulocyte",
+    str_detect(x, "basophils") ~ "Basophil",
+    str_detect(x, "neutrophils") ~ "Neutrophil",
     TRUE ~ NA_character_
   )
 }
@@ -248,7 +250,15 @@ obj <- UCell::AddModuleScore_UCell(
   name = "_UCell",
   ncores = 1
 )
-score_cols <- paste0(names(all_sets), "_UCell")
+# Sets with < 2 measured genes (small datasets, or a probe panel lacking them)
+# are not scored; give them 0 so later steps can rely on every column.
+expected_cols <- c(paste0("L1_", names(l1_sets), "_UCell"), paste0("L2_", names(l2_sets), "_UCell"))
+missing_cols <- setdiff(expected_cols, colnames(obj@meta.data))
+if (length(missing_cols)) {
+  log_msg("Not scored (too few genes measured): ", toString(sub("_UCell$", "", missing_cols)))
+  for (col in missing_cols) obj@meta.data[[col]] <- 0
+}
+score_cols <- expected_cols
 l1_score_cols <- grep("^L1_", score_cols, value = TRUE)
 
 cluster_scores <- obj@meta.data |>
@@ -666,6 +676,137 @@ if ("condition" %in% group_cols) {
     w = 16,
     h = 12
   )
+}
+
+# -----------------------------------------------------------------------------
+# 7b. Protein (ADT) validation of the RNA-based labels
+# -----------------------------------------------------------------------------
+# Independent check: the labels come from RNA, so protein can confirm or
+# contradict them. Each label has expected surface phenotypes (standard
+# flow-cytometry definitions). For every label/protein pair, the label's mean
+# CLR expression is z-scored against the other labels at the same level;
+# "+" expects z > 0, "-" expects z < 0. Only proteins in the panel are used.
+# If clusters were built with WNN (protein in the clustering), this is no
+# longer independent: annotate the RNA-only clusters for validation.
+protein_rules <- list(
+  # level 1
+  "^T$" = c(CD3 = "+"),
+  "^B$" = c(CD19 = "+", CD3 = "-"),
+  "^NK$" = c(CD56 = "+", CD3 = "-"),
+  "^Monocyte$" = c(CD14 = "+", CD3 = "-"),
+  "^pDC$" = c(CD123 = "+", CD303 = "+"),
+  "^cDC$" = c(CD1c = "+", `HLA-DR` = "+"),
+  "^Plasmablast$" = c(CD38 = "+", CD20 = "-"),
+  # level 2
+  "^Naive CD4" = c(CD4 = "+", CD45RA = "+", CD45RO = "-", CD8 = "-"),
+  "^Memory CD4|^Tfh" = c(CD4 = "+", CD45RO = "+", CD8 = "-"),
+  "^Treg" = c(CD4 = "+", CD25 = "+", CD127 = "-"),
+  "^Naive CD8" = c(CD8 = "+", CD45RA = "+", CD45RO = "-", CD4 = "-"),
+  "(Central|Effector) memory CD8" = c(CD8 = "+", CD45RO = "+", CD4 = "-"),
+  "Terminal effector CD8" = c(CD8 = "+", CD45RA = "+", CD4 = "-"),
+  "^MAIT" = c(`TCR-Va7.2` = "+", CD161 = "+"),
+  "^Vd2 gd T" = c(`TCR-Vd2` = "+"),
+  "^Naive B" = c(CD19 = "+", IgD = "+", CD27 = "-"),
+  "memory B" = c(CD19 = "+", CD27 = "+"),
+  "^Atypical B" = c(CD19 = "+", CD11c = "+", CD21 = "-"),
+  "^Classical monocyte" = c(CD14 = "+", CD16 = "-"),
+  "^Non-classical monocyte" = c(CD16 = "+", CD14 = "-"),
+  "^Intermediate monocyte" = c(CD14 = "+", CD16 = "+")
+)
+
+protein_check <- function(level) {
+  labels <- obj@meta.data[[level]]
+  base <- sub(" \\(proliferating\\)$", "", labels)
+  grp_n <- table(base)
+  keep_grp <- names(grp_n)[grp_n >= 10]
+  adt_feats <- rownames(obj[["ADT"]])
+  adt_data <- LayerData(obj, assay = "ADT", layer = "data")
+  # Level-2 subtypes are compared within their lineage (non-classical vs
+  # classical monocytes, naive CD4 vs other T), otherwise e.g. any monocyte
+  # looks "CD14-high" next to lymphocytes. Level 1 is compared across all.
+  lineage_of <- if (level == "celltype_l2") {
+    obj@meta.data |>
+      mutate(base = sub(" \\(proliferating\\)$", "", .data[[level]])) |>
+      count(base, celltype_l1) |> group_by(base) |> slice_max(n, n = 1, with_ties = FALSE) |>
+      ungroup() |> (\(d) setNames(d$celltype_l1, d$base))()
+  } else NULL
+  rows <- list()
+  for (pat in names(protein_rules)) {
+    hit_labels <- keep_grp[grepl(pat, keep_grp)]
+    for (lab in hit_labels) {
+      comp <- keep_grp
+      compared_with <- "all labels"
+      if (!is.null(lineage_of)) {
+        same <- keep_grp[lineage_of[keep_grp] == lineage_of[[lab]]]
+        if (length(same) >= 2) {
+          comp <- same
+          compared_with <- paste("other", lineage_of[[lab]], "labels")
+        }
+      }
+      for (prot in names(protein_rules[[pat]])) {
+        feat <- find_adt(adt_feats, prot)
+        if (is.na(feat)) next
+        sel <- base %in% comp
+        means <- tapply(adt_data[feat, sel], base[sel], mean)
+        s <- sd(means)
+        z <- if (is.na(s) || s == 0) 0 else (means[[lab]] - mean(means)) / s
+        expected <- protein_rules[[pat]][[prot]]
+        rows[[length(rows) + 1]] <- tibble(
+          level = level, label = lab, n_cells = as.integer(grp_n[[lab]]), protein = prot,
+          adt_feature = feat, expected = expected, compared_with = compared_with,
+          mean_clr = round(means[[lab]], 3),
+          z = round(z, 2), consistent = if (expected == "+") z > 0 else z < 0
+        )
+      }
+    }
+  }
+  bind_rows(rows)
+}
+
+if ("ADT" %in% Assays(obj)) {
+  obj <- normalize_adt(obj)
+  if (!is.null(obj@misc$clustering$wnn) && grepl("^wsnn", cluster_col)) {
+    log_msg("Note: annotating WNN clusters, so protein validation is not independent")
+  }
+  checks <- bind_rows(protein_check("celltype_l1"), protein_check("celltype_l2")) |> distinct()
+  if (nrow(checks)) {
+    verdicts <- checks |>
+      group_by(level, label, n_cells) |>
+      summarise(n_checks = n(), n_consistent = sum(consistent),
+                failed = paste(protein[!consistent], collapse = ";"), .groups = "drop") |>
+      mutate(verdict = case_when(
+        n_consistent == n_checks ~ "supported",
+        n_consistent / n_checks >= 0.5 ~ "partly supported",
+        TRUE ~ "contradicted"
+      ))
+    write_csv(checks, file.path(tab_dir, pfx("protein_validation_checks.csv")))
+    write_csv(verdicts, file.path(tab_dir, pfx("protein_validation_summary.csv")))
+    log_msg("Protein validation: ", sum(verdicts$verdict == "supported"), " supported, ",
+            sum(verdicts$verdict == "partly supported"), " partly, ",
+            sum(verdicts$verdict == "contradicted"), " contradicted (of ", nrow(verdicts), " labels)")
+    print(select(verdicts, level, label, n_checks, n_consistent, verdict, failed), n = Inf)
+
+    p_val <- ggplot(checks, aes(protein, label, fill = z)) +
+      geom_tile(colour = "white") +
+      geom_text(aes(label = paste0(expected, if_else(consistent, "", " ✗"))), size = 3) +
+      scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B") +
+      facet_grid(level ~ ., scales = "free_y", space = "free_y") +
+      labs(title = "Protein check of RNA-based labels",
+           subtitle = "Fill: z-scored mean CLR vs other labels. Text: expected sign; ✗ = not as expected",
+           x = NULL, y = NULL) +
+      theme_minimal(base_size = 10) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+    save_plot(p_val, fig_dir, pfx("protein_validation.png"), w = 12, h = 9)
+  }
+
+  canon_prot <- c("CD3", "CD4", "CD8", "CD45RA", "CD45RO", "CD197", "CD127", "CD25", "CD161",
+                  "TCR-Va7.2", "TCR-Vd2", "CD56", "CD16", "CD14", "CD19", "CD20", "CD27",
+                  "IgD", "CD21", "CD11c", "CD38", "CD123", "CD303", "CD1c", "HLA-DR")
+  canon_adt <- unique(na.omit(map_chr(canon_prot, ~ find_adt(rownames(obj[["ADT"]]), .x))))
+  if (length(canon_adt)) {
+    save_plot(DotPlot(obj, assay = "ADT", features = canon_adt, group.by = "celltype_l2") +
+                RotatedAxis() + labs(title = "Canonical proteins (CLR) by level-2 label"),
+              fig_dir, pfx("protein_dotplot_l2.png"), w = max(10, 0.4 * length(canon_adt) + 5), h = 8)
+  }
 }
 
 # -----------------------------------------------------------------------------

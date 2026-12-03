@@ -144,25 +144,29 @@ flex_pbmc_cluster() {
 
 # Step 3: clusters 15 (stressed T: MT-ND* markers, highest mito) and 20 (low
 # UMIs, ~30% ambient contamination, mixed monocyte/T signal) removed after
-# reviewing the clustering outputs on 2026-12-03.
+# reviewing the clustering outputs on 2026-12-03. Cluster 17 added the same day:
+# 74/79 of its cells fall in the WNN junk cluster 12 (mito genes, non-specific
+# antibody binding), with low UMIs and unusual markers.
 flex_pbmc_annotate() {
     uvr run "$R_DIR/hierarchical_annotation.r" -- \
         --input "$FLEX_OUT/objects/flex_pbmc_clustered.rds" \
         --cohort flex_pbmc \
         --out_dir "$FLEX_OUT" \
-        --remove_clusters 15,20
+        --remove_clusters 15,17,20
 }
 
 # Step 3 (WNN variant): annotate the joint RNA + protein clusters as well.
 # Written under the cohort name flex_pbmc_wnn so nothing above is overwritten.
 # Protein helped build these clusters, so the protein validation is no longer
-# independent; compare with the RNA-based run above.
+# independent; compare with the RNA-based run above. WNN cluster 12 removed
+# (mito genes + non-specific antibody binding: dying/sticky cells, 2026-12-03).
 flex_pbmc_annotate_wnn() {
     uvr run "$R_DIR/hierarchical_annotation.r" -- \
         --input "$FLEX_OUT/objects/flex_pbmc_clustered.rds" \
         --cluster_col wsnn_res.0.6 \
         --cohort flex_pbmc_wnn \
-        --out_dir "$FLEX_OUT"
+        --out_dir "$FLEX_OUT" \
+        --remove_clusters 12
 }
 
 # -----------------------------------------------------------------------------

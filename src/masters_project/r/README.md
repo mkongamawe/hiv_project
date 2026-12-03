@@ -260,8 +260,11 @@ With an ADT assay, these are added:
 
 ### How labels are assigned
 
-- **Level 1 (`celltype_l1`, lineage):** each cluster gets the majority vote of the methods. Platelets and erythrocytes come from marker scores, because Monaco has no reference for them. Clusters where the methods disagree are marked `REVIEW` in `cluster_l1_evidence.csv`.
-- **Level 2 (`celltype_l2`, subtype):** each lineage is re-clustered on the Harmony embedding (`--sub_resolution`, default 0.8). Each sub-cluster is named by its SingleR fine-label majority, with these adjustments:
+- **Level 1 (`celltype_l1`, lineage):** each cluster gets the majority vote of the methods. Clusters where the methods disagree are marked `REVIEW` in `cluster_l1_evidence.csv`. Two tie-break rules:
+  - **Platelets and erythrocytes** come from marker scores, because Monaco has no reference for them. The marker call only wins outright when it is clear-cut (`marker_margin` ≥ 0.25). A weak platelet signal usually means platelets stuck to other cells.
+  - **Marker vs SingleR ties** go to SingleR when the marker call is weak (`marker_margin` < 0.1) and SingleR agrees on ≥ 50% of the cluster's cells. Otherwise the marker call wins.
+- **CD34⁺ progenitors** have their own level-1 class (`Progenitor`). They are ~0.1% of PBMC and are kept, not dropped.
+- **Level 2 (`celltype_l2`, subtype):** each lineage with ≥ 30 cells is re-clustered on the Harmony embedding (`--sub_resolution`, default 0.8; fewer neighbours for small lineages). Each sub-cluster is named by its SingleR fine-label majority, with these adjustments:
   - Monaco's Th1/Th2/Th17 labels come from sorted bulk samples and cannot be told apart in single-cell data, so they become **"Memory CD4 T"**.
   - Monaco's "Exhausted B cells" become **"Atypical B (FCRL5+)"**, the term used in HIV literature, also called age-associated or tissue-like memory B cells.
   - Sub-clusters with a high proliferation score get **"(proliferating)"** appended.
@@ -292,7 +295,8 @@ The labels above come from RNA, so protein is an **independent** check. Each lab
 - naive CD4 T = CD4⁺ CD45RA⁺ CD45RO⁻ CD8⁻
 - Treg = CD4⁺ CD25⁺ CD127⁻
 - MAIT = TCR Vα7.2⁺ CD161⁺
-- atypical B = CD19⁺ CD11c⁺ CD21⁻
+- atypical B = CD11c⁺ CD21⁻ (compared within B cells, so the pan-B marker CD19 is only checked at level 1)
+- basophil = FcεRIα⁺ CD123⁺ HLA-DR⁻; progenitor = CD34⁺ CD117⁺
 - non-classical monocyte = CD16⁺ CD14⁻
 
 For each label and protein, the label's mean CLR expression is z-scored against the comparison labels. Level-1 labels are compared with all other labels. Level-2 labels are compared with the other labels **in the same lineage**: non-classical vs classical monocytes, naive CD4 vs other T cells. Otherwise any monocyte would look "CD14-high" next to lymphocytes. A "+" expects z > 0 and a "−" expects z < 0. Proteins not in the panel are skipped.
@@ -346,6 +350,8 @@ A record of analysis decisions and why they were made. Add to it as you go.
 | 2026-12-03 | Flex PBMC | Clustering: defaults (Harmony on `sample_id`, 30 PCs, resolution 0.6, 23 clusters) | The 4 samples are ~25% of every cluster even before Harmony: no batch effect (aliquots of the same PBMC in one pool) |
 | 2026-12-03 | Flex PBMC | Remove clusters 15 and 20 (`--remove_clusters 15,20`) | 15: stressed/dying T cells (top markers MT-ND*, highest mito, low UMIs). 20: 32 cells with low UMIs, ~30% decontX contamination and a mixed monocyte/T profile |
 | 2026-12-03 | All | Added a Basophil marker set to annotation | Flex resolved a real basophil cluster (CPA3, HDC, GATA2, MS4A2, CLC) that the marker sets did not cover |
+| 2026-12-03 | All | Annotation rules: weak NK marker set genes (GNLY, KLRD1) removed; weak marker calls lose ties to confident SingleR; Platelet call needs margin ≥ 0.25; new `Progenitor` class; small lineages (≥ 30 cells) are sub-clustered; CD19 dropped from B-subtype protein checks | UCSD clusters 0, 5 and 12 (~10,000 cells, SingleR: T 68-81%) were labelled NK on a marker margin of 0.02-0.04. Flex WNN cluster 22 (cDC1 + CD34⁺CD117⁺ progenitors + platelet RNA, SingleR "Progenitor") was labelled Platelet and dropped. CD19 does not separate B subtypes |
+| 2026-12-03 | Flex PBMC | Also remove RNA cluster 17 (`--remove_clusters 15,17,20`); WNN run removes WNN cluster 12 | WNN cluster 12 = mito genes + non-specific antibody binding (CD235ab); it holds RNA 15 and 74 of the 79 cells of RNA 17 (low UMIs, unusual markers) |
 | 2026-12-03 | All (ADT) | Added protein normalisation, WNN joint clustering (`clustering.r`) and protein validation of RNA labels (`hierarchical_annotation.r`) | The user's own study will use antibody capture. The Flex PBMC panel has 184 features (~175 antibodies + 9 isotype controls), enough for protein to carry real weight. RNA-only clusters stay the default so validation is independent |
 | 2026-12-02 | UCSD | DE contrast will be high vs low viral load (3 vs 3) | Only one control sample (SAMN16100341); a group of one cannot estimate donor variation |
 

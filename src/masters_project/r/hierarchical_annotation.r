@@ -123,13 +123,17 @@ pfx <- function(name) paste0(opts$cohort, "_", name)
 # Level 1 lineages (Hao 2021 / Azimuth PBMC level-1 markers, canonical genes).
 l1_sets <- list(
   T = c("CD3E", "CD3D", "CD3G", "TRAC", "CD2", "LCK"),
-  NK = c("KLRF1", "NCR1", "NCAM1", "KLRD1", "SH2D1B", "GNLY"),
+  # GNLY and KLRD1 are left out: cytotoxic CD8 T cells express them too, so
+  # they pulled effector CD8 T clusters towards NK (UCSD, 2026-12-03).
+  NK = c("KLRF1", "NCR1", "NCAM1", "SH2D1B", "FCER1G", "KIR2DL4"),
   B = c("MS4A1", "CD79A", "CD79B", "CD19", "BANK1", "PAX5"),
   Plasmablast = c("JCHAIN", "MZB1", "TNFRSF17", "XBP1", "PRDM1", "DERL3"),
   Monocyte = c("CD14", "LYZ", "S100A8", "S100A9", "FCN1", "CSF1R"),
   cDC = c("FCER1A", "CD1C", "CLEC10A", "CLEC9A"),
   pDC = c("LILRA4", "CLEC4C", "LRRC26", "SERPINF1", "IL3RA"),
   Basophil = c("CPA3", "MS4A2", "HDC", "GATA2", "CLC", "ENPP3"),
+  # Circulating CD34+ stem/progenitor cells (~0.1% of PBMC).
+  Progenitor = c("CD34", "SPINK2", "CRHBP", "PRSS57", "KIT"),
   Platelet = c("PPBP", "PF4", "GP9", "GP1BB", "ITGA2B", "TUBB1"),
   Erythrocyte = c("HBB", "HBA1", "HBA2", "ALAS2")
 )
@@ -360,9 +364,17 @@ if (!is.null(ref_call)) {
   evidence <- left_join(evidence, ref_call, by = "cluster")
 }
 
-# Majority of available calls; Monaco has no platelets/erythrocytes, so the
-# marker call wins for those. Ties fall back to the marker call.
+# Majority of available calls. Monaco has no platelets/erythrocytes, so the
+# marker call wins for those, but only when it is clear-cut (margin >= 0.25):
+# a weak platelet signal is usually platelets stuck to other cells, and a
+# mixed cluster of progenitors + cDC1 + platelet RNA was otherwise labelled
+# Platelet and dropped (Flex WNN, 2026-12-03).
+# Ties (marker vs SingleR) go to SingleR when the marker call is weak
+# (margin < 0.1) and SingleR is confident (>= 50% of cells); otherwise to the
+# marker call. Weak NK-vs-T marker calls had labelled effector CD8 T as NK.
 not_in_monaco <- c("Platelet", "Erythrocyte")
+strong_margin <- 0.25
+weak_margin <- 0.1
 evidence <- evidence |>
   rowwise() |>
   mutate(
@@ -374,10 +386,15 @@ evidence <- evidence |>
     celltype_l1 = {
       v <- table(votes)
       top <- names(v)[v == max(v)]
-      if (marker_l1 %in% not_in_monaco) {
+      singler_ok <- !is.na(singler_l1) && singler_frac >= 0.5 &&
+        singler_l1 %in% top
+      if (marker_l1 %in% not_in_monaco && marker_margin >= strong_margin) {
         marker_l1
       } else if (length(top) == 1) {
         top
+      } else if (singler_ok &&
+                 (marker_margin < weak_margin || marker_l1 %in% not_in_monaco)) {
+        singler_l1
       } else if (marker_l1 %in% top) {
         marker_l1
       } else {
@@ -438,11 +455,14 @@ l2_evidence <- list()
 for (lin in sort(unique(obj$celltype_l1))) {
   cells <- colnames(obj)[obj$celltype_l1 == lin]
   sub <- subset(obj, cells = cells)
-  if (length(cells) >= 100) {
+  # Small lineages (>= 30 cells) are re-clustered too, with fewer neighbours,
+  # so that a small mixed cluster (e.g. progenitors + cDC1) can still be split.
+  if (length(cells) >= 30) {
     sub <- FindNeighbors(
       sub,
       reduction = red,
       dims = seq_len(ndims),
+      k.param = min(20, floor(length(cells) / 3)),
       graph.name = c("sub_nn", "sub_snn"),
       verbose = FALSE
     )
@@ -697,7 +717,10 @@ protein_rules <- list(
   "^pDC$" = c(CD123 = "+", CD303 = "+"),
   "^cDC$" = c(CD1c = "+", `HLA-DR` = "+"),
   "^Plasmablast$" = c(CD38 = "+", CD20 = "-"),
-  # level 2
+  "^Basophil$" = c(FceRIa = "+", CD123 = "+", `HLA-DR` = "-"),
+  "^Progenitor$" = c(CD34 = "+", CD117 = "+"),
+  # level 2. Pan-lineage markers (CD19 for B) are left out here: subtypes are
+  # compared within their lineage, where every cell carries them.
   "^Naive CD4" = c(CD4 = "+", CD45RA = "+", CD45RO = "-", CD8 = "-"),
   "^Memory CD4|^Tfh" = c(CD4 = "+", CD45RO = "+", CD8 = "-"),
   "^Treg" = c(CD4 = "+", CD25 = "+", CD127 = "-"),
@@ -706,9 +729,10 @@ protein_rules <- list(
   "Terminal effector CD8" = c(CD8 = "+", CD45RA = "+", CD4 = "-"),
   "^MAIT" = c(`TCR-Va7.2` = "+", CD161 = "+"),
   "^Vd2 gd T" = c(`TCR-Vd2` = "+"),
-  "^Naive B" = c(CD19 = "+", IgD = "+", CD27 = "-"),
-  "memory B" = c(CD19 = "+", CD27 = "+"),
-  "^Atypical B" = c(CD19 = "+", CD11c = "+", CD21 = "-"),
+  "^Naive B" = c(IgD = "+", CD27 = "-"),
+  "^Switched memory B" = c(CD27 = "+", IgD = "-"),
+  "^Non-switched memory B" = c(CD27 = "+", IgD = "+"),
+  "^Atypical B" = c(CD11c = "+", CD21 = "-"),
   "^Classical monocyte" = c(CD14 = "+", CD16 = "-"),
   "^Non-classical monocyte" = c(CD16 = "+", CD14 = "-"),
   "^Intermediate monocyte" = c(CD14 = "+", CD16 = "+")

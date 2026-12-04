@@ -253,6 +253,16 @@ With an ADT assay, these are added:
 
 ### Evidence
 
+**Azimuth is the favoured reference** (added 2026-12-04). It is the Hao et al. 2021 human PBMC atlas: 36,433 single cells with 228 surface proteins measured on the same cells, so its 30 level-2 labels (e.g. `CD8 TEM`, `gdT`, `Treg`, `NK_CD56bright`, `B intermediate`, `cDC1`/`cDC2`, `HSPC`) were defined with protein help. The reference file (`ref.Rds`, Zenodo record 4546839, ~53 MB) is downloaded once, checked against its md5 checksum, and cached as `objects/azimuth_pbmc_reference.rds`. Mapping uses Seurat only (`FindTransferAnchors` with the reference's own SCTransform model and protein-weighted PCA), so the heavy `Azimuth` R package is not needed. Monaco (below) is bulk RNA-seq of sorted cells; its cytotoxic γδ T profile is what attracted effector CD8 T cells in UCSD.
+
+Fetch both references on a login node before the first run:
+
+```bash
+bash src/masters_project/bash/r_analysis_commands.sh references
+```
+
+`--no_azimuth` runs without it (Monaco + markers only). If the mapping fails, the script logs why and carries on without it.
+
 | Method | Source | Notes |
 | --- | --- | --- |
 | Marker-set scores (UCell) | Published markers: lineage markers from Hao et al. 2021 (*Cell* 184:3573, Azimuth PBMC); subtype and state markers (naive, Treg, MAIT, γδ T, cytotoxic, CD56bright NK, naive/memory/atypical B, classical/non-classical monocytes, proliferating, interferon-stimulated genes) | Defined at the top of the script (`l1_sets`, `l2_sets`); edit them there |
@@ -261,11 +271,15 @@ With an ADT assay, these are added:
 
 ### How labels are assigned
 
-- **Level 1 (`celltype_l1`, lineage):** each cluster gets the majority vote of the methods. Clusters where the methods disagree are marked `REVIEW` in `cluster_l1_evidence.csv`. Two tie-break rules:
+- **Level 1 (`celltype_l1`, lineage):** each cluster gets a weighted vote: Azimuth 1.5, markers 1, SingleR/Monaco 1. Azimuth wins any split vote, but two other methods agreeing outvote it. Clusters where the methods disagree are marked `REVIEW` in `cluster_l1_evidence.csv`. Two tie-break rules:
   - **Platelets and erythrocytes** come from marker scores, because Monaco has no reference for them. The marker call only wins outright when it is clear-cut (`marker_margin` ≥ 0.25). A weak platelet signal usually means platelets stuck to other cells.
   - **Marker vs SingleR ties** go to SingleR when the marker call is weak (`marker_margin` < 0.1) and SingleR agrees on ≥ 50% of the cluster's cells. Otherwise the marker call wins.
 - **CD34⁺ progenitors** have their own level-1 class (`Progenitor`). They are ~0.1% of PBMC and are kept, not dropped.
-- **Level 2 (`celltype_l2`, subtype):** each lineage with ≥ 30 cells is re-clustered on the Harmony embedding (`--sub_resolution`, default 0.8; fewer neighbours for small lineages). Each sub-cluster is named by its SingleR fine-label majority, with these adjustments:
+- **Level 2 (`celltype_l2`, subtype):** each lineage with ≥ 30 cells is re-clustered on the Harmony embedding (`--sub_resolution`, default 0.8; fewer neighbours for small lineages). Each sub-cluster is named by its **Azimuth level-2 majority** (column `label_source` in `subcluster_l2_evidence.csv`), with these adjustments:
+  - **Monaco refines Azimuth where it is finer and agrees:** Azimuth "Memory B" → Monaco switched / non-switched memory B; "gd T" → Vδ2 / non-Vδ2 γδ T; "Effector memory CD8 T" → terminal effector CD8 T.
+  - **Naive vs central memory:** if Azimuth says central memory but Monaco calls ≥ 50% of the sub-cluster naive, naive is used. In a CITE-seq test, Azimuth's "CD4 TCM" cells were a naive/memory mix by protein (CD45RA ≈ CD45RO), while Monaco's naive cells were CD45RA-high, CD45RO-low.
+  - **γδ T needs TRDC:** a γδ T label (from either reference) needs TRDC detected in ≥ 30% of the sub-cluster's cells.
+  - Without Azimuth, the SingleR (Monaco) fine-label majority names the sub-cluster, as before:
   - Monaco's Th1/Th2/Th17 labels come from sorted bulk samples and cannot be told apart in single-cell data, so they become **"Memory CD4 T"**.
   - Monaco's "Exhausted B cells" become **"Atypical B (FCRL5+)"**, the term used in HIV literature, also called age-associated or tissue-like memory B cells.
   - Sub-clusters with a high proliferation score get **"(proliferating)"** appended.
@@ -281,6 +295,8 @@ With an ADT assay, these are added:
 | `tables/annotation/<cohort>_cluster_l1_evidence.csv` | **Check first.** Each method's call per cluster; `REVIEW` rows need a decision |
 | `tables/annotation/<cohort>_subcluster_l2_evidence.csv` | Subtype calls, SingleR agreement (`singler_top_frac`) and moves between lineages |
 | `tables/annotation/<cohort>_l1_vs_singler_per_cell.csv` | Per-cell agreement with SingleR |
+| `tables/annotation/<cohort>_l2_vs_azimuth_per_cell.csv` | Per-cell Azimuth labels inside each final L2 label: how pure each label is |
+| `figures/annotation/<cohort>_umap_azimuth.png` | Azimuth level-2 labels and prediction scores per cell |
 | `tables/annotation/<cohort>_celltype_proportions.csv` | Cells and % per sample at L1 and L2, with condition, for composition analysis |
 | `figures/annotation/<cohort>_umap_celltypes.png` | L1 and L2 on the UMAP |
 | `figures/annotation/<cohort>_marker_set_heatmap.png` | Published marker-set scores per cluster |
@@ -360,6 +376,41 @@ Results go into `tables/de/<cohort>_<level>_<test>_vs_<ref>/` and `figures/de/<s
 | `sample_pca.png` | Per-cell-type sample PCA: do samples separate by condition? Any outlier? |
 | `volcano_<celltype>.png`, `de_counts.png` | Volcano plots (red = significant in both methods) and DE counts per cell type |
 
+## Step 5: Gene annotation and gene-set enrichment
+
+```bash
+bash src/masters_project/bash/r_analysis_commands.sh ucsd genesets   # login node the first time (internet)
+```
+
+[`de_genesets.r`](de_genesets.r) takes a finished DE run (`--run`, the folder name under `tables/de/`) and answers two different questions.
+
+**1. What is each gene?** Every tested gene gets its official symbol, full name, gene type, chromosome, cytoband, genomic position, Entrez and Ensembl IDs, and a function summary. Sources:
+
+- `org.Hs.eg.db`: Bioconductor's offline copy of NCBI Gene (names, type, cytoband, IDs).
+- MyGene.info: the NCBI/RefSeq summary paragraph and genomic position. Only gene symbols are sent.
+
+Results are cached in `objects/gene_annotation_human.csv` and reused by later runs. Without internet the offline columns are still filled; genes that missed their summary are looked up again next time. `--no_mygene` skips the web look-up.
+
+**2. What do the changes mean together?** `fgsea` (gene-set enrichment analysis) on **all** tested genes, ranked by the DESeq2 Wald statistic (log2FC / SE), so no significance cut-off is needed. With 3 vs 3 samples this is much more powerful than counting significant genes. Default gene sets come from MSigDB via `msigdbr`, cached in `objects/msigdb_human.rds` (change with `--collections`):
+- Hallmark (50 well-defined processes, the best first look);
+- Reactome pathways;
+- GO Biological Process.
+
+Two safeguards, both from a test with no true DE:
+
+- **Ribosomal and mitochondrial genes are left out of the ranking** (`--keep_ribo` keeps them). The ~80 ribosomal genes move together, so a small per-sample shift in ribosomal content (cell size or quality) made dozens of translation gene sets "significant" in every cell type. Excluding them cut the false positives from ~226 to 14.
+- **Cell types with fewer than 1,000 ranked genes are skipped** (`--min_genes`). Short rankings gave the remaining false positives.
+
+Results still need judgement. Trust a gene set more if it is consistent across related cell types, and if its leading-edge genes (the genes driving it, listed in `gsea_results.csv`) make sense.
+
+| File (in `tables/de/<run>/genesets/`) | Use it to |
+| --- | --- |
+| `de_significant_annotated.csv` | **The look-up table.** Genes significant in either method, with names, location and function |
+| `de_annotated.csv` | All tested genes with annotation |
+| `gsea_results.csv` | Every gene set × cell type: `NES` (> 0 = higher in the test group), `padj`, `leading_edge` |
+| `gsea_summary.csv` | Number of significant gene sets per cell type and collection |
+| `figures/.../genesets/gsea_hallmark.png`, `gsea_top_*.png` | NES across cell types; outlined dots are FDR < 0.05 |
+
 ## Steps to come
 
 - **5. SCENIC:** regulon inference per cell type, probably with pySCENIC.
@@ -400,6 +451,9 @@ A record of analysis decisions and why they were made. Add to it as you go.
 | 2026-12-03 | All | Annotation rules: weak NK marker set genes (GNLY, KLRD1) removed; weak marker calls lose ties to confident SingleR; Platelet call needs margin ≥ 0.25; new `Progenitor` class; small lineages (≥ 30 cells) are sub-clustered; CD19 dropped from B-subtype protein checks | UCSD clusters 0, 5 and 12 (~10,000 cells, SingleR: T 68-81%) were labelled NK on a marker margin of 0.02-0.04. Flex WNN cluster 22 (cDC1 + CD34⁺CD117⁺ progenitors + platelet RNA, SingleR "Progenitor") was labelled Platelet and dropped. CD19 does not separate B subtypes |
 | 2026-12-03 | Flex PBMC | Also remove RNA cluster 17 (`--remove_clusters 15,17,20`); WNN run removes WNN cluster 12 | WNN cluster 12 = mito genes + non-specific antibody binding (CD235ab); it holds RNA 15 and 74 of the 79 cells of RNA 17 (low UMIs, unusual markers) |
 | 2026-12-03 | UCSD | DE: pseudobulk per sample × cell type, DESeq2 + edgeR QL, contrast high vs low (3 vs 3), control left out; ambient-corrected counts | Only one control sample, so it cannot form a group. Pseudobulk avoids pseudoreplication. Two methods agreeing is the robustness check with n = 3. Ambient contamination is higher in high-VL samples, so uncorrected counts would create false DE |
+| 2026-12-04 | All | Annotation: a "gd T" sub-cluster needs TRDC detected in ≥ 30% of its cells, else it takes SingleR's best non-gd label; protein rules for gd T (TCRαβ⁻) | UCSD had 8,593 "Non-Vd2 gd T" cells and only 114 effector memory CD8 T. Monaco's gd T profiles are cytotoxic and attract effector CD8 T cells. TRDC is detected in ~100% of gd T and ~90% of NK cells but ≤ 5% of αβ T cells; TRGC2 is not specific (~60% of CD8 and MAIT) |
+| 2026-12-04 | All | Annotation: Azimuth PBMC reference added as the favoured evidence (L1 vote weight 1.5; names L2 sub-clusters), mapped with Seurat only; Monaco refines finer subsets; Monaco overrides Azimuth's central memory with naive when ≥ 50% naive | Single-cell, protein-defined labels avoid Monaco's bulk-profile errors (γδ T vs effector CD8). In CITE-seq tests every label was then supported by protein (9/9); Azimuth alone mislabelled naive CD4 T as TCM (CD45RA ≈ CD45RO) |
+| 2026-12-04 | All | Gene-set analysis: fgsea on the DESeq2 Wald statistic; ribosomal/mitochondrial genes left out of the ranking; cell types with < 1,000 genes skipped | In a null test, ribosomal gene sets were nearly all the false positives (~226 → 14 after exclusion); short rankings gave the rest |
 | 2026-12-03 | All (ADT) | Added protein normalisation, WNN joint clustering (`clustering.r`) and protein validation of RNA labels (`hierarchical_annotation.r`) | The user's own study will use antibody capture. The Flex PBMC panel has 184 features (~175 antibodies + 9 isotype controls), enough for protein to carry real weight. RNA-only clusters stay the default so validation is independent |
 | 2026-12-02 | UCSD | DE contrast will be high vs low viral load (3 vs 3) | Only one control sample (SAMN16100341); a group of one cannot estimate donor variation |
 
@@ -434,11 +488,12 @@ src/masters_project/r/
 ├── clustering.r                 step 2: SCTransform, Harmony, clustering, markers
 ├── hierarchical_annotation.r    step 3: reference-backed L1/L2 annotation
 ├── de_pseudobulk.r              step 4: pseudobulk DE per cell type (DESeq2 + edgeR)
+├── de_genesets.r                step 5: gene annotation + GSEA (fgsea, MSigDB)
 ├── data_cleaning.r              original stub (replaced by 1a/1b; can be deleted)
 └── time_to_cd4_recovery.r       separate clinical figure, not part of this pipeline
 
 <out_dir>/                       e.g. results/<cohort>/seurat
-├── objects/    <cohort>_qc.rds, _clustered.rds, _annotated.rds, _pseudobulk_<level>.rds, monaco_immune_reference.rds
+├── objects/    <cohort>_qc.rds, _clustered.rds, _annotated.rds, _pseudobulk_<level>.rds, azimuth_pbmc_reference.rds, monaco_immune_reference.rds
 ├── tables/     qc/, clustering/, annotation/, de/
 └── figures/    qc/, clustering/, annotation/, de/
 ```

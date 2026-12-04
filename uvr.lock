@@ -593,11 +593,11 @@ requires = [
 
 [[package]]
 name = "RcppEigen"
-version = "0.3.4-4.0.2"
+version = "0.5.0-4.1.1"
 source = "cran"
-raw_version = "0.3.4.0.2"
-url = "https://cran.r-project.org/src/contrib/RcppEigen_0.3.4.0.2.tar.gz"
-checksum = "md5:d636083ce19deae8f32883170314f2ea"
+raw_version = "0.5.0.1-1"
+url = "https://cran.r-project.org/src/contrib/RcppEigen_0.5.0.1-1.tar.gz"
+checksum = "md5:b8703b29eb7aae0473c1dc14733433d2"
 requires = [
     "Rcpp",
     "Rcpp",
@@ -1162,12 +1162,32 @@ checksum = "md5:fc2c6a61b6a354707586b01950366f37"
 requires = ["sys"]
 
 [[package]]
+name = "assertthat"
+version = "0.2.1"
+source = "cran"
+raw_version = "0.2.1"
+url = "https://cran.r-project.org/src/contrib/assertthat_0.2.1.tar.gz"
+checksum = "md5:9f2eae3d20a9d6b40856a6fed013cb05"
+
+[[package]]
 name = "assorthead"
 version = "1.4.0"
 source = "bioconductor"
 raw_version = "1.4.0"
 url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/assorthead_1.4.0.tar.gz"
 checksum = "md5:8ec7798fdb26c24973ba4da2944122ed"
+
+[[package]]
+name = "babelgene"
+version = "22.9.0"
+source = "cran"
+raw_version = "22.9"
+url = "https://cran.r-project.org/src/contrib/babelgene_22.9.tar.gz"
+checksum = "md5:2fd77f846bb9dc07e2d1589f1d95fea5"
+requires = [
+    "dplyr",
+    "rlang",
+]
 
 [[package]]
 name = "backports"
@@ -1968,6 +1988,34 @@ url = "https://cran.r-project.org/src/contrib/fastmap_1.2.0.tar.gz"
 checksum = "md5:f53773acd6ba9a86413e8c2dc6441544"
 
 [[package]]
+name = "fastmatch"
+version = "1.1.8"
+source = "cran"
+raw_version = "1.1-8"
+url = "https://cran.r-project.org/src/contrib/fastmatch_1.1-8.tar.gz"
+checksum = "md5:001c87a7061d0e33363fef194e1bb950"
+
+[[package]]
+name = "fgsea"
+version = "1.36.2"
+source = "bioconductor"
+raw_version = "1.36.2"
+url = "https://bioconductor.org/packages/3.22/bioc/src/contrib/fgsea_1.36.2.tar.gz"
+checksum = "md5:4748cea86a4568cc4ad3e0752689a494"
+requires = [
+    "Rcpp",
+    "data.table",
+    "BiocParallel",
+    "ggplot2",
+    "cowplot",
+    "fastmatch",
+    "Matrix",
+    "scales",
+    "Rcpp",
+    "BH",
+]
+
+[[package]]
 name = "filelock"
 version = "1.0.3"
 source = "cran"
@@ -2158,11 +2206,11 @@ requires = [
 
 [[package]]
 name = "ggplot2"
-version = "4.0.4"
+version = "4.0.5"
 source = "cran"
-raw_version = "4.0.4"
-url = "https://cran.r-project.org/src/contrib/ggplot2_4.0.4.tar.gz"
-checksum = "md5:311e2e3e31a41b99269a46575056c10f"
+raw_version = "4.0.5"
+url = "https://cran.r-project.org/src/contrib/ggplot2_4.0.5.tar.gz"
+checksum = "md5:ba96c12969c5e36ffbce18e08c0c4695"
 requires = [
     "cli",
     "gtable",
@@ -2991,6 +3039,24 @@ requires = [
 ]
 
 [[package]]
+name = "msigdbr"
+version = "26.1.1"
+source = "cran"
+raw_version = "26.1.1"
+url = "https://cran.r-project.org/src/contrib/msigdbr_26.1.1.tar.gz"
+checksum = "md5:60e49e39611d4ae1d9e882ea3043ce8c"
+requires = [
+    "assertthat",
+    "babelgene",
+    "curl",
+    "dplyr",
+    "lifecycle",
+    "rlang",
+    "tibble",
+    "tidyselect",
+]
+
+[[package]]
 name = "mvtnorm"
 version = "1.5.0"
 source = "cran"
@@ -3022,6 +3088,15 @@ source = "cran"
 raw_version = "1.9.1"
 url = "https://cran.r-project.org/src/contrib/optparse_1.9.1.tar.gz"
 checksum = "md5:378def0d44f0f2a84f1c2923216e24ed"
+
+[[package]]
+name = "org.Hs.eg.db"
+version = "3.22.0"
+source = "bioconductor"
+raw_version = "3.22.0"
+url = "https://bioconductor.org/packages/3.22/data/annotation/src/contrib/org.Hs.eg.db_3.22.0.tar.gz"
+checksum = "md5:e80cac6ec018a95aea4f7530350e80a2"
+requires = ["AnnotationDbi"]
 
 [[package]]
 name = "otel"

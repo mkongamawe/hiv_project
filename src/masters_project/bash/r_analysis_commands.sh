@@ -9,11 +9,11 @@
 #
 # Usage (from the project root, with `conda activate r_env`):
 #   bash src/masters_project/bash/r_analysis_commands.sh setup             # install R packages
-#   bash src/masters_project/bash/r_analysis_commands.sh monaco            # cache SingleR reference (needs internet)
+#   bash src/masters_project/bash/r_analysis_commands.sh references        # cache Azimuth + Monaco references (needs internet)
 #   bash src/masters_project/bash/r_analysis_commands.sh <cohort> <step>   # run one step
 #
 #   cohort: ucsd | flex_pbmc
-#   step  : qc | cluster | annotate | annotate_wnn (flex_pbmc) | de (ucsd) | all
+#   step  : qc | cluster | annotate | annotate_wnn (flex_pbmc) | de | genesets (ucsd) | all
 #
 # On the HPC, submit steps as SLURM jobs rather than running on the login node:
 #   sbatch -p highmem -c 8 --mem 64G -t 08:00:00 -J ucsd_qc -o logs/%x_%j.out -e logs/%x_%j.err \
@@ -66,23 +66,18 @@ EOF
     grep -E "Failed to install|fatal error" "logs/uvr_sync_$(date +%F).log" | sort -u || echo "No build errors."
 }
 
-# Download the Monaco 2019 SingleR reference once (compute nodes may have no
-# internet). hierarchical_annotation.r finds it in <out_dir>/objects/.
-monaco() {
-    local tmp_dir first=""
-    tmp_dir="$(mktemp -d)"
-    echo 'saveRDS(celldex::MonacoImmuneData(), commandArgs(TRUE)[1])' > "$tmp_dir/get_monaco.r"
-    for out in "$UCSD_OUT" "$FLEX_OUT"; do
-        mkdir -p "$out/objects"
-        if [ -z "$first" ]; then
-            uvr run "$tmp_dir/get_monaco.r" -- "$out/objects/monaco_immune_reference.rds"
-            first="$out/objects/monaco_immune_reference.rds"
-        else
-            command cp -f "$first" "$out/objects/monaco_immune_reference.rds"
-        fi
-        echo "Cached: $out/objects/monaco_immune_reference.rds"
+# Download the annotation references once, on a LOGIN node (compute nodes may
+# have no internet): the Azimuth human PBMC reference (Zenodo 4546839, md5
+# checked) and the Monaco 2019 SingleR reference. hierarchical_annotation.r
+# finds them in <out_dir>/objects/ and downloads them itself if absent.
+references() {
+    local first="$UCSD_OUT/objects" f
+    uvr run "$R_DIR/hierarchical_annotation.r" -- --fetch_references --out_dir "$UCSD_OUT"
+    mkdir -p "$FLEX_OUT/objects"
+    for f in azimuth_pbmc_reference.rds monaco_immune_reference.rds; do
+        command cp -f "$first/$f" "$FLEX_OUT/objects/$f"
+        echo "Cached: $FLEX_OUT/objects/$f"
     done
-    rm -rf "$tmp_dir"
 }
 
 # -----------------------------------------------------------------------------
@@ -130,6 +125,18 @@ ucsd_de() {
             --out_dir "$UCSD_OUT" \
             --contrast high,low \
             --level "$level"
+    done
+}
+
+# Step 5: gene annotation (name, location, function) and GSEA for each DE run.
+# Run once on a LOGIN node (needs internet: MSigDB gene sets and MyGene.info
+# summaries are downloaded and cached in $UCSD_OUT/objects/); later runs work
+# offline from the cache.
+ucsd_genesets() {
+    for level in celltype_l2 celltype_l1; do
+        uvr run "$R_DIR/de_genesets.r" -- \
+            --out_dir "$UCSD_OUT" \
+            --run "ucsd_cohort_${level}_high_vs_low"
     done
 }
 
@@ -194,12 +201,12 @@ usage() {
 [ $# -ge 1 ] || usage
 case "$1" in
     setup)  setup ;;
-    monaco) monaco ;;
+    references|monaco) references ;;
     ucsd|flex_pbmc)
         cohort="$1"; step="${2:-}"
         [ -n "$step" ] || usage
         case "$step" in
-            qc|cluster|annotate|annotate_wnn|de)
+            qc|cluster|annotate|annotate_wnn|de|genesets)
                 declare -F "${cohort}_${step}" >/dev/null || { echo "No step ${step} for ${cohort}" >&2; exit 1; }
                 "${cohort}_${step}" ;;
             all) "${cohort}_qc"; "${cohort}_cluster"; "${cohort}_annotate" ;;

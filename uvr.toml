@@ -14,13 +14,18 @@ ggtext = "*"
 gt = "*"
 gtsummary = "*"
 harmony = "*"
+httr2 = "*"
 jgd = "*"
 jsonlite = "*"
 languageserver = "*"
+msigdbr = "*"
 optparse = "*"
 patchwork = "*"
 survival = "*"
 tidyverse = "*"
+
+[dependencies.AnnotationDbi]
+bioc = true
 
 [dependencies.DESeq2]
 bioc = true
@@ -46,10 +51,16 @@ bioc = true
 [dependencies.edgeR]
 bioc = true
 
+[dependencies.fgsea]
+bioc = true
+
 [dependencies.glmGamPoi]
 bioc = true
 
 [dependencies.limma]
+bioc = true
+
+[dependencies."org.Hs.eg.db"]
 bioc = true
 
 [dependencies.presto]

@@ -10,20 +10,32 @@
 #         <out_dir>/figures/annotation/*.png
 #
 # Evidence used (each is independent, so disagreements are informative):
-#   1. SingleR against the Monaco et al. 2019 sorted-immune reference
+#   1. Azimuth human PBMC reference (Hao et al. 2021 Cell 184:3573): 36,433
+#      single cells with 228 surface proteins measured on the same cells,
+#      30 level-2 types. Mapped with Seurat (FindTransferAnchors on the
+#      reference's own SCT model and protein-weighted PCA); the Azimuth
+#      package is not needed. Downloaded once from Zenodo and cached.
+#      FAVOURED: it is a single-cell reference with protein-defined labels.
+#   2. SingleR against the Monaco et al. 2019 sorted-immune reference
 #      (celldex::MonacoImmuneData, 29 PBMC populations, Cell Rep 26:1627).
-#   2. UCell scores for published marker sets (lineage and subtype markers
-#      from Hao et al. 2021 Cell 184:3573 / Azimuth PBMC, plus HIV-relevant
-#      states: atypical B cells, interferon-stimulated genes).
-#   3. Optional: label transfer from any annotated Seurat reference
-#      (--ref_rds, --ref_label_col), e.g. the Hao 2021 multimodal PBMC atlas.
+#      Bulk RNA-seq of sorted cells: finer for some subsets (switched vs
+#      non-switched memory B, Vd2 vs non-Vd2 gd T, terminal effector CD8).
+#   3. UCell scores for published marker sets (lineage and subtype markers
+#      from Hao 2021, plus HIV-relevant states: atypical B, ISG score).
+#   4. Optional: label transfer from any other annotated Seurat reference
+#      (--ref_rds, --ref_label_col).
 #
-# Level 1 (lineage): every cluster gets the majority call of the methods
-#   above; clusters where the methods disagree are listed for manual review.
-# Level 2 (subtype): each lineage is re-clustered on the Harmony embedding,
-#   and each sub-cluster is named by its SingleR fine-label majority, with
-#   marker-score overrides for populations Monaco lacks (atypical B is
-#   Monaco's "Exhausted B cells", proliferating, platelets).
+# Level 1 (lineage): weighted vote per cluster (Azimuth 1.5, others 1), so
+#   Azimuth breaks ties but two agreeing methods outvote it; disagreements
+#   are listed for review.
+# Level 2 (subtype): each lineage is re-clustered on the Harmony embedding;
+#   each sub-cluster takes its Azimuth level-2 majority, refined by Monaco
+#   where Monaco is finer, with marker checks (gd T needs TRDC; atypical B;
+#   proliferating). Without Azimuth, Monaco names the sub-clusters.
+#
+# Fetch the references once on a node with internet:
+#   uvr run src/masters_project/r/hierarchical_annotation.r -- \
+#     --fetch_references --out_dir $RES
 #
 # Example:
 #   uvr run src/masters_project/r/hierarchical_annotation.r -- \
@@ -83,6 +95,23 @@ opts <- parse_args(OptionParser(
       help = "Cached Monaco reference (.rds). Downloaded via celldex and cached if absent"
     ),
     make_option(
+      "--azimuth_rds",
+      default = NULL,
+      help = "Cached Azimuth PBMC reference (.rds). Downloaded from Zenodo and cached if absent [<out_dir>/objects/azimuth_pbmc_reference.rds]"
+    ),
+    make_option(
+      "--no_azimuth",
+      action = "store_true",
+      default = FALSE,
+      help = "Do not use the Azimuth reference (Monaco + markers only)"
+    ),
+    make_option(
+      "--fetch_references",
+      action = "store_true",
+      default = FALSE,
+      help = "Only download/cache the Monaco and Azimuth references into <out_dir>/objects, then exit"
+    ),
+    make_option(
       "--ref_rds",
       default = NULL,
       help = "Optional annotated Seurat reference for label transfer"
@@ -101,7 +130,7 @@ opts <- parse_args(OptionParser(
     make_option("--seed", type = "integer", default = 42)
   )
 ))
-if (is.null(opts$input)) {
+if (is.null(opts$input) && !opts$fetch_references) {
   stop("--input is required")
 }
 set.seed(opts$seed)
@@ -199,6 +228,105 @@ tidy_l2 <- function(x) {
   )
 }
 
+# Azimuth level-2 labels -> our level-1 lineages.
+azimuth_to_l1 <- function(x) {
+  case_when(
+    x %in% c("B naive", "B intermediate", "B memory") ~ "B",
+    x == "Plasmablast" ~ "Plasmablast",
+    x %in% c("CD14 Mono", "CD16 Mono") ~ "Monocyte",
+    x %in% c("cDC1", "cDC2", "ASDC") ~ "cDC",
+    x == "pDC" ~ "pDC",
+    x %in% c("NK", "NK Proliferating", "NK_CD56bright", "ILC") ~ "NK",
+    str_detect(x, "^CD4|^CD8") | x %in% c("Treg", "MAIT", "gdT", "dnT") ~ "T",
+    x == "HSPC" ~ "Progenitor",
+    x == "Platelet" ~ "Platelet",
+    x == "Eryth" ~ "Erythrocyte",
+    TRUE ~ NA_character_
+  )
+}
+# Azimuth level-2 labels -> names used in this pipeline.
+tidy_azimuth <- function(x) {
+  recode(
+    x,
+    "B naive" = "Naive B", "B intermediate" = "Intermediate B", "B memory" = "Memory B",
+    "CD14 Mono" = "Classical monocyte", "CD16 Mono" = "Non-classical monocyte",
+    "CD4 Naive" = "Naive CD4 T", "CD4 TCM" = "Central memory CD4 T",
+    "CD4 TEM" = "Effector memory CD4 T", "CD4 CTL" = "Cytotoxic CD4 T",
+    "CD4 Proliferating" = "CD4 T (proliferating)",
+    "CD8 Naive" = "Naive CD8 T", "CD8 TCM" = "Central memory CD8 T",
+    "CD8 TEM" = "Effector memory CD8 T", "CD8 Proliferating" = "CD8 T (proliferating)",
+    "gdT" = "gd T", "dnT" = "Double-negative T", "NK_CD56bright" = "CD56bright NK",
+    "NK Proliferating" = "NK (proliferating)", "HSPC" = "Progenitor", "Eryth" = "Erythrocyte"
+  )
+}
+# Where Monaco is finer than Azimuth and agrees on the broad type, its label
+# is used: Azimuth label -> Monaco labels allowed to refine it.
+monaco_refines <- list(
+  "Memory B" = c("Switched memory B", "Non-switched memory B"),
+  "gd T" = c("Vd2 gd T", "Non-Vd2 gd T"),
+  "Effector memory CD8 T" = c("Terminal effector CD8 T")
+)
+# Naive vs central memory is Azimuth's weakest boundary in our data: in a
+# CITE-seq test, Azimuth "CD4 TCM" cells had CD45RA = CD45RO (a naive/memory
+# mix), while Monaco "Naive CD4 T" cells were CD45RA-high, CD45RO-low. Here
+# Monaco overrides Azimuth when it calls >= 50% of the sub-cluster naive.
+monaco_overrides <- list(
+  "Central memory CD4 T" = "Naive CD4 T",
+  "Central memory CD8 T" = "Naive CD8 T"
+)
+
+# --- Reference files (downloaded once, then read from the cache) -------------
+get_monaco <- function(path) {
+  if (file.exists(path)) return(readRDS(path))
+  log_msg("Downloading Monaco reference via celldex (needs internet once)")
+  monaco <- celldex::MonacoImmuneData()
+  saveRDS(monaco, path)
+  log_msg("Cached Monaco reference at ", path)
+  monaco
+}
+# Azimuth human PBMC reference v1.0.0, Zenodo record 4546839 (ref.Rds only;
+# the idx.annoy file is an optional speed-up and is not used). Written with
+# an older Seurat: column names of its reductions are renamed to their keys
+# so that Seurat 5/6 accepts the object.
+azimuth_url <- "https://zenodo.org/api/records/4546839/files/ref.Rds/content"
+azimuth_md5 <- "2027aced399227cf0154b92a1eaa9555"
+fix_reduction_keys <- function(ref) {
+  for (r in Reductions(ref)) {
+    dr <- ref@reductions[[r]]
+    k <- Key(dr)
+    colnames(dr@cell.embeddings) <- paste0(k, seq_len(ncol(dr@cell.embeddings)))
+    if (length(dr@feature.loadings)) {
+      colnames(dr@feature.loadings) <- paste0(k, seq_len(ncol(dr@feature.loadings)))
+    }
+    ref@reductions[[r]] <- dr
+  }
+  ref
+}
+get_azimuth <- function(path) {
+  if (!file.exists(path)) {
+    log_msg("Downloading Azimuth PBMC reference from Zenodo (~53 MB, needs internet once)")
+    tmp <- tempfile(fileext = ".Rds")
+    old <- options(timeout = max(600, getOption("timeout")))
+    on.exit(options(old), add = TRUE)
+    download.file(azimuth_url, tmp, mode = "wb", quiet = TRUE)
+    if (unname(tools::md5sum(tmp)) != azimuth_md5) stop("Azimuth reference download is corrupt (md5 mismatch)")
+    ref <- fix_reduction_keys(readRDS(tmp))
+    saveRDS(ref, path)
+    unlink(tmp)
+    log_msg("Cached Azimuth reference at ", path)
+    return(ref)
+  }
+  fix_reduction_keys(readRDS(path))
+}
+monaco_path <- opts$monaco_rds %||% file.path(obj_dir, "monaco_immune_reference.rds")
+azimuth_path <- opts$azimuth_rds %||% file.path(obj_dir, "azimuth_pbmc_reference.rds")
+if (opts$fetch_references) {
+  invisible(get_monaco(monaco_path))
+  invisible(get_azimuth(azimuth_path))
+  log_msg("References ready in ", obj_dir)
+  quit(save = "no", status = 0)
+}
+
 # -----------------------------------------------------------------------------
 # 1. Load
 # -----------------------------------------------------------------------------
@@ -284,21 +412,22 @@ marker_call <- cluster_scores |>
 # -----------------------------------------------------------------------------
 # 3. Evidence B: SingleR with Monaco 2019
 # -----------------------------------------------------------------------------
-monaco_path <- opts$monaco_rds %||%
-  file.path(obj_dir, "monaco_immune_reference.rds")
-if (file.exists(monaco_path)) {
-  monaco <- readRDS(monaco_path)
-} else {
-  log_msg("Downloading Monaco reference via celldex (needs internet once)")
-  monaco <- celldex::MonacoImmuneData()
-  saveRDS(monaco, monaco_path)
-  log_msg("Cached Monaco reference at ", monaco_path)
-}
+monaco <- get_monaco(monaco_path)
 log_msg("SingleR (Monaco fine labels) on ", ncol(obj), " cells")
 expr <- GetAssayData(obj, assay = "SCT", layer = "data")
 sr <- SingleR::SingleR(test = expr, ref = monaco, labels = monaco$label.fine)
 obj$singler_fine <- sr$pruned.labels
 obj$singler_l1 <- monaco_to_l1(obj$singler_fine)
+# Best non-gamma-delta label per cell. Monaco's gd T profiles (sorted bulk
+# RNA-seq) are strongly cytotoxic, so effector CD8 T cells often match them
+# best when TRDC/TRGC are sparse. Used below when a "gd T" sub-cluster does
+# not express gd TCR genes.
+gd_ref <- grepl("gd T", colnames(sr$scores))
+obj$singler_alt <- colnames(sr$scores)[!gd_ref][max.col(sr$scores[, !gd_ref, drop = FALSE], ties.method = "first")]
+# TRDC (TCR delta constant) is the gd-specific gene: detected in nearly all
+# gd T and NK cells but in <= 5% of alpha-beta T cells. TRGC1/2 are not
+# specific (TRGC2 is detected in ~60% of CD8 and MAIT cells).
+obj$trdc_detected <- if ("TRDC" %in% rownames(expr)) expr["TRDC", ] > 0 else NA
 rm(expr)
 invisible(gc(verbose = FALSE))
 
@@ -312,7 +441,69 @@ singler_call <- obj@meta.data |>
   transmute(cluster, singler_l1, singler_frac = round(frac, 2))
 
 # -----------------------------------------------------------------------------
-# 4. Evidence C (optional): label transfer from a Seurat reference
+# 3b. Evidence C: Azimuth PBMC reference (single-cell, protein-informed)
+# -----------------------------------------------------------------------------
+# The query's raw counts are normalised with the reference's own SCTransform
+# model (recompute.residuals) and projected onto its protein-weighted PCA
+# (refDR), as the Azimuth app does. Cells keep the predicted label and its
+# score (0-1); levels 1-3 are transferred.
+obj$azimuth_l1 <- NA_character_
+obj$azimuth_l2 <- NA_character_
+obj$azimuth_l3 <- NA_character_
+obj$azimuth_l2_score <- NA_real_
+has_azimuth <- FALSE
+if (!opts$no_azimuth) {
+  has_azimuth <- tryCatch({
+    az_ref <- get_azimuth(azimuth_path)
+    rna <- obj[["RNA"]]
+    if (inherits(rna, "Assay5") && length(Layers(rna, search = "counts")) > 1) rna <- JoinLayers(rna)
+    q <- CreateSeuratObject(counts = LayerData(rna, layer = "counts"))
+    rm(rna)
+    feats <- intersect(rownames(az_ref[["refAssay"]]), rownames(q))
+    log_msg("Azimuth PBMC reference mapping on ", ncol(q), " cells (", length(feats), " of ",
+            nrow(az_ref[["refAssay"]]), " reference genes measured)")
+    if (length(feats) < 1000) stop("too few reference genes measured")
+    anchors <- FindTransferAnchors(
+      reference = az_ref, query = q, normalization.method = "SCT",
+      reference.assay = "refAssay", reference.reduction = "refDR", dims = 1:50,
+      recompute.residuals = TRUE, k.filter = NA, features = feats, verbose = FALSE
+    )
+    q <- TransferData(
+      anchors,
+      refdata = list(
+        l1 = as.character(az_ref$celltype.l1),
+        l2 = as.character(az_ref$celltype.l2),
+        l3 = as.character(az_ref$celltype.l3)
+      ),
+      query = q, verbose = FALSE
+    )
+    cells <- colnames(obj)
+    obj$azimuth_l1 <- q$predicted.l1[cells]
+    obj$azimuth_l2 <- q$predicted.l2[cells]
+    obj$azimuth_l3 <- q$predicted.l3[cells]
+    obj$azimuth_l2_score <- q$predicted.l2.score[cells]
+    rm(az_ref, anchors, q)
+    invisible(gc(verbose = FALSE))
+    log_msg("Azimuth: median level-2 prediction score ", round(median(obj$azimuth_l2_score), 2),
+            "; ", round(100 * mean(obj$azimuth_l2_score < 0.5), 1), "% of cells < 0.5")
+    TRUE
+  }, error = function(e) {
+    log_msg("Azimuth mapping skipped (", conditionMessage(e), "); using Monaco + markers")
+    FALSE
+  })
+}
+obj$azimuth_lineage <- azimuth_to_l1(obj$azimuth_l2)
+azimuth_call <- obj@meta.data |>
+  filter(!is.na(azimuth_lineage)) |>
+  count(cluster, azimuth_lineage) |>
+  group_by(cluster) |>
+  mutate(frac = n / sum(n)) |>
+  slice_max(n, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  transmute(cluster, azimuth_lineage, azimuth_frac = round(frac, 2))
+
+# -----------------------------------------------------------------------------
+# 4. Evidence D (optional): label transfer from a Seurat reference
 # -----------------------------------------------------------------------------
 ref_call <- NULL
 if (!is.null(opts$ref_rds)) {
@@ -360,12 +551,15 @@ if (!is.null(opts$ref_rds)) {
 cluster_sizes <- obj@meta.data |> count(cluster, name = "n_cells")
 evidence <- cluster_sizes |>
   left_join(marker_call, by = "cluster") |>
-  left_join(singler_call, by = "cluster")
+  left_join(singler_call, by = "cluster") |>
+  left_join(azimuth_call, by = "cluster")
 if (!is.null(ref_call)) {
   evidence <- left_join(evidence, ref_call, by = "cluster")
 }
 
-# Majority of available calls. Monaco has no platelets/erythrocytes, so the
+# Weighted vote: Azimuth 1.5, every other method 1. Azimuth therefore wins
+# any split vote, but two other methods agreeing outvote it.
+# Monaco has no platelets/erythrocytes, so the
 # marker call wins for those, but only when it is clear-cut (margin >= 0.25):
 # a weak platelet signal is usually platelets stuck to other cells, and a
 # mixed cluster of progenitors + cDC1 + platelet RNA was otherwise labelled
@@ -374,25 +568,29 @@ if (!is.null(ref_call)) {
 # (margin < 0.1) and SingleR is confident (>= 50% of cells); otherwise to the
 # marker call. Weak NK-vs-T marker calls had labelled effector CD8 T as NK.
 not_in_monaco <- c("Platelet", "Erythrocyte")
+vote_weight <- c(marker = 1, singler = 1, azimuth = 1.5, ref = 1)
 strong_margin <- 0.25
 weak_margin <- 0.1
 evidence <- evidence |>
   rowwise() |>
   mutate(
-    votes = list(na.omit(c(
-      marker_l1,
-      singler_l1,
-      if (!is.null(ref_call)) ref_label
-    ))),
+    votes = list({
+      v <- c(marker = marker_l1, singler = singler_l1, azimuth = azimuth_lineage,
+             ref = if (!is.null(ref_call)) ref_label else NA)
+      v[!is.na(v)]
+    }),
     celltype_l1 = {
-      v <- table(votes)
-      top <- names(v)[v == max(v)]
+      tally <- tapply(vote_weight[names(votes)], votes, sum)
+      top <- names(tally)[tally == max(tally)]
       singler_ok <- !is.na(singler_l1) && singler_frac >= 0.5 &&
         singler_l1 %in% top
+      azimuth_ok <- !is.na(azimuth_lineage) && azimuth_frac >= 0.5 && azimuth_lineage %in% top
       if (marker_l1 %in% not_in_monaco && marker_margin >= strong_margin) {
         marker_l1
       } else if (length(top) == 1) {
         top
+      } else if (azimuth_ok) {
+        azimuth_lineage
       } else if (singler_ok &&
                  (marker_margin < weak_margin || marker_l1 %in% not_in_monaco)) {
         singler_l1
@@ -424,11 +622,14 @@ print(
     marker_l1,
     singler_l1,
     singler_frac,
+    azimuth_lineage,
+    azimuth_frac,
     any_of("ref_label"),
     celltype_l1,
     agreement
   ),
-  n = Inf
+  n = Inf,
+  width = Inf
 )
 
 obj$celltype_l1 <- evidence$celltype_l1[match(obj$cluster, evidence$cluster)]
@@ -487,17 +688,44 @@ for (lin in sort(unique(obj$celltype_l1))) {
       n_cells = n(),
       singler_top = top_label(singler_fine),
       singler_top_frac = top_frac(singler_fine),
+      singler_alt_top = top_label(singler_alt),
+      azimuth_top = top_label(azimuth_l2),
+      azimuth_top_frac = top_frac(azimuth_l2),
+      azimuth_lineage_top = top_label(azimuth_lineage),
+      azimuth_lineage_frac = top_frac(azimuth_lineage),
+      trdc_frac = round(mean(trdc_detected), 2),
       across(all_of(grep("^L2_", score_cols, value = TRUE)), mean),
       .groups = "drop"
     )
-  # Name sub-clusters: SingleR fine majority, with marker overrides for
-  # populations the Monaco reference lacks or represents poorly.
+  # Name sub-clusters: Azimuth level-2 majority (favoured: single-cell,
+  # protein-defined labels), refined by Monaco where Monaco is finer and
+  # agrees (monaco_refines); Monaco alone if Azimuth was not run.
+  # gd T labels need TRDC detected in >= 30% of the sub-cluster's cells
+  # (UCSD, 2026-12-04: 8,593 Monaco "Non-Vd2 gd T" cells were most likely
+  # effector CD8 T); otherwise the next-best label is used. Skipped if the
+  # panel has no TRDC. Then marker overrides (atypical B, proliferating).
+  trdc_low <- function(frac) !is.na(frac) & frac < 0.3
   sub_ev <- sub_ev |>
     mutate(
-      l2 = tidy_l2(singler_top),
+      l2_monaco = tidy_l2(singler_top),
+      monaco_gd_rejected = str_detect(coalesce(singler_top, ""), "gd T") & trdc_low(trdc_frac),
+      l2_monaco = if_else(monaco_gd_rejected, tidy_l2(singler_alt_top), l2_monaco),
+      l2_azimuth = tidy_azimuth(azimuth_top),
+      azimuth_gd_rejected = coalesce(l2_azimuth == "gd T", FALSE) & trdc_low(trdc_frac),
+      label_source = if_else(!is.na(l2_azimuth) & !azimuth_gd_rejected, "Azimuth", "Monaco"),
+      l2 = if_else(label_source == "Azimuth", l2_azimuth, l2_monaco),
+      refined = label_source == "Azimuth" & (
+        map2_lgl(l2_azimuth, l2_monaco, ~ !is.na(.x) && .y %in% (monaco_refines[[.x]] %||% character())) |
+          (map2_lgl(l2_azimuth, l2_monaco, ~ !is.na(.x) && .y %in% (monaco_overrides[[.x]] %||% character())) &
+             coalesce(singler_top_frac, 0) >= 0.5)
+      ),
+      l2 = if_else(refined, l2_monaco, l2),
+      label_source = if_else(refined, "Azimuth, refined by Monaco", label_source),
+      gd_relabelled = monaco_gd_rejected | azimuth_gd_rejected,
       l2 = case_when(
+        lin == "cDC" & l2 %in% c("cDC1", "cDC2", "ASDC") ~ l2,
         lin %in%
-          c("Platelet", "Erythrocyte", "Plasmablast", "pDC", "cDC") ~ lin,
+          c("Platelet", "Erythrocyte", "Plasmablast", "pDC", "cDC", "Progenitor") ~ lin,
         lin == "B" &
           L2_B_atypical_UCell == max(L2_B_atypical_UCell) &
           L2_B_atypical_UCell >
@@ -506,7 +734,7 @@ for (lin in sort(unique(obj$celltype_l1))) {
         TRUE ~ l2
       ),
       prolif = L2_Proliferating_UCell > max(0.1, 4 * prolif_base),
-      l2 = if_else(prolif, paste0(l2, " (proliferating)"), l2),
+      l2 = if_else(prolif & !str_detect(l2, "proliferating"), paste0(l2, " (proliferating)"), l2),
       lineage = lin
     )
   l2_evidence[[lin]] <- sub_ev
@@ -526,18 +754,28 @@ for (lin in sort(unique(obj$celltype_l1))) {
   )
 }
 l2_evidence <- bind_rows(l2_evidence) |> relocate(lineage, subcluster, l2)
+gd_moves <- filter(l2_evidence, gd_relabelled)
+if (nrow(gd_moves)) {
+  log_msg("gd T label rejected (no gd TCR expression) for ", nrow(gd_moves), " sub-cluster(s), ",
+          sum(gd_moves$n_cells), " cells: ",
+          paste0(gd_moves$subcluster, " (TRDC in ", 100 * gd_moves$trdc_frac, "%) -> ", gd_moves$l2, collapse = ", "))
+}
 
 # Refine L1 from L2: a small population (e.g. pDC, cDC) can be outvoted inside
 # a larger cluster at level 1 but separate cleanly once the lineage is
-# re-clustered. When a sub-cluster's SingleR majority (>= 50%) belongs to
-# another lineage, move it there so L1 and L2 stay consistent.
+# re-clustered. When a sub-cluster's reference majority (>= 50%) belongs to
+# another lineage, move it there so L1 and L2 stay consistent. The reference
+# that named the sub-cluster decides (Azimuth when available).
 l2_evidence <- l2_evidence |>
   mutate(
     singler_lineage = monaco_to_l1(singler_top),
+    use_azimuth = str_starts(label_source, "Azimuth"),
+    move_to = if_else(use_azimuth, azimuth_lineage_top, singler_lineage),
+    move_frac = if_else(use_azimuth, azimuth_lineage_frac, singler_top_frac),
     celltype_l1_final = if_else(
-      !lineage %in% not_in_monaco & !is.na(singler_lineage) &
-        singler_lineage != lineage & singler_top_frac >= 0.5,
-      singler_lineage, lineage
+      (use_azimuth | !lineage %in% not_in_monaco) & !is.na(move_to) &
+        move_to != lineage & move_frac >= 0.5,
+      move_to, lineage
     ),
     l1_moved = celltype_l1_final != lineage
   )
@@ -562,6 +800,17 @@ agree_tab <- obj@meta.data |>
   mutate(frac = round(n / sum(n), 3)) |>
   ungroup()
 write_csv(agree_tab, file.path(tab_dir, pfx("l1_vs_singler_per_cell.csv")))
+if (has_azimuth) {
+  obj@meta.data |>
+    count(celltype_l1, celltype_l2, azimuth_l2) |>
+    group_by(celltype_l2) |>
+    mutate(frac = round(n / sum(n), 3)) |>
+    ungroup() |>
+    arrange(celltype_l1, celltype_l2, desc(n)) |>
+    write_csv(file.path(tab_dir, pfx("l2_vs_azimuth_per_cell.csv")))
+  log_msg("Level-2 sub-clusters named by: ",
+          paste(names(table(l2_evidence$label_source)), table(l2_evidence$label_source), sep = " = ", collapse = ", "))
+}
 
 # -----------------------------------------------------------------------------
 # 7. Drop non-PBMC contaminants, proportions, plots
@@ -630,6 +879,15 @@ save_plot(
   w = 11,
   h = 9
 )
+if (has_azimuth) {
+  save_plot(
+    DimPlot(obj, reduction = "umap", group.by = "azimuth_l2", label = TRUE, repel = TRUE,
+            label.size = 2.5) +
+      labs(title = "Azimuth PBMC reference (Hao 2021), level 2, per cell") + NoLegend() |
+      FeaturePlot(obj, "azimuth_l2_score") + labs(title = "Azimuth prediction score"),
+    fig_dir, pfx("umap_azimuth.png"), w = 20, h = 9
+  )
+}
 save_plot(
   FeaturePlot(obj, "L2_ISG_UCell", order = TRUE) +
     labs(title = "Interferon-stimulated gene score"),
@@ -723,13 +981,21 @@ protein_rules <- list(
   # level 2. Pan-lineage markers (CD19 for B) are left out here: subtypes are
   # compared within their lineage, where every cell carries them.
   "^Naive CD4" = c(CD4 = "+", CD45RA = "+", CD45RO = "-", CD8 = "-"),
-  "^Memory CD4|^Tfh" = c(CD4 = "+", CD45RO = "+", CD8 = "-"),
+  "^Memory CD4|^Tfh|(Central|Effector) memory CD4" = c(CD4 = "+", CD45RO = "+", CD8 = "-"),
+  "^Cytotoxic CD4" = c(CD4 = "+", CD8 = "-"),
+  "^gd T$" = c(`TCR-AB` = "-"),
+  "^Double-negative T" = c(CD4 = "-", CD8 = "-"),
+  "^CD56bright NK" = c(CD56 = "+", CD16 = "-"),
+  "^Memory B" = c(CD27 = "+"),
+  "^cDC1" = c(CD141 = "+"),
+  "^cDC2" = c(CD1c = "+"),
   "^Treg" = c(CD4 = "+", CD25 = "+", CD127 = "-"),
   "^Naive CD8" = c(CD8 = "+", CD45RA = "+", CD45RO = "-", CD4 = "-"),
   "(Central|Effector) memory CD8" = c(CD8 = "+", CD45RO = "+", CD4 = "-"),
   "Terminal effector CD8" = c(CD8 = "+", CD45RA = "+", CD4 = "-"),
   "^MAIT" = c(`TCR-Va7.2` = "+", CD161 = "+"),
-  "^Vd2 gd T" = c(`TCR-Vd2` = "+"),
+  "^Vd2 gd T" = c(`TCR-Vd2` = "+", `TCR-AB` = "-"),
+  "^Non-Vd2 gd T" = c(`TCR-Vd2` = "-", `TCR-AB` = "-"),
   "^Naive B" = c(IgD = "+", CD27 = "-"),
   "^Switched memory B" = c(CD27 = "+", IgD = "-"),
   # IgM memory B cells are IgM-high, IgD-low; naive B cells have the most IgD,
@@ -844,7 +1110,10 @@ obj@misc$annotation <- list(
   cluster_col = cluster_col,
   removed_clusters = drop_cl,
   dropped_labels = drop_l1,
-  reference = "celldex::MonacoImmuneData (Monaco et al. 2019)",
+  reference = c(
+    if (has_azimuth) "Azimuth human PBMC v1.0.0 (Hao et al. 2021; Zenodo 4546839)",
+    "celldex::MonacoImmuneData (Monaco et al. 2019)"
+  ),
   transfer_ref = opts$ref_rds,
   sub_resolution = opts$sub_resolution,
   isg_cutoff_q95 = unname(isg_cut),
